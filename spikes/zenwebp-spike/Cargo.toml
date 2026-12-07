@@ -1,0 +1,13 @@
+[package]
+name = "zenwebp-spike"
+version = "0.1.0"
+edition = "2021"
+description = "M0 evaluation spike only (AGPL crate): benchmark zenwebp stills/animation/segment modes on the M0 corpora. Not production code."
+publish = false
+
+[workspace]
+
+[dependencies]
+zenwebp = "0.4"
+rayon = "1"
+webp-rs = { path = "../.." }

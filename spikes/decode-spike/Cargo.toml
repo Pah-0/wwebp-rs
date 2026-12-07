@@ -1,0 +1,10 @@
+[package]
+name = "decode-spike"
+version = "0.1.0"
+edition = "2021"
+description = "M0 spike: raw libav FFI decode (probe + threaded decode + swscale) vs ffmpeg CLI. NOT production code — production uses ffmpeg-next per PLAN.md."
+publish = false
+
+[workspace]
+
+[dependencies]

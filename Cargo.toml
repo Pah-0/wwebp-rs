@@ -1,0 +1,21 @@
+[package]
+name = "webp-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Parallel animated WebP encoding for neonize stickers (see PLAN.md)"
+license = "Apache-2.0"
+
+[[bin]]
+name = "webp-rs"
+path = "src/main.rs"
+
+# M0's RIFF/sew core is std-only; M1 adds webpx (libwebp segment
+# encoder, see CODEC-EVAL.md) and rayon (parallel chunk workers).
+[features]
+default = ["libav"]
+libav = ["dep:ffmpeg-next"]
+
+[dependencies]
+webpx = { version = "0.4", features = ["animation"] }
+rayon = "1"
+ffmpeg-next = { version = "9", optional = true }

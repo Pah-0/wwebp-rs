@@ -1,0 +1,148 @@
+# webp-rs M3 results — 2026-12-07 (integration code done; live bot acceptance pending)
+
+Exit criterion (PLAN.md): bot `.sticker` end-to-end (normal video +
+view-once) and 4-core production timing. The integration code is
+implemented and locally verified; the live-bot and prod-box items
+remain (see Pending).
+
+## Changes in neonize checkout (branch patch-1, on top of the
+## suspended ffmpeg tweaks — ffmpeg.py was already modified)
+
+- `neonize/download.py`: webp-rs asset support mirroring the
+  goneonize `.so` mechanism — asset name `webp-rs-{os}-{arch}[.exe]`,
+  versioned cache path `webp-rs-0.1.0-{os}-{arch}`, `find_webp_rs()`
+  (env `NEONIZE_WEBP_RS_PATH`/`WEBP_RS_PATH` → versioned cache →
+  bundled → PATH), `ensure_webp_rs()` (find or download once from
+  release tag `webp-rs-v0.1.0`, chmod +x), `download_webp_rs()`.
+- `neonize/utils/ffmpeg.py`: both `AFFmpeg.cv_to_webp` and
+  `FFmpeg.cv_to_webp` gained `exif: bytes | None` and dispatch to
+  webp-rs when `animated_gif` is set (the flag that selects
+  libwebp_anim in production; `.sticker -f` goes through here,
+  plain `.sticker` keeps the existing still path byte-for-byte).
+  Fallback to the untouched ffmpeg pipeline on: binary missing,
+  `compression_level != 4` (webpx anim encoder defaults method 4),
+  nonzero exit, or non-WebP output. `exif_embedded` instance flag
+  reports successful embedding.
+- `neonize/utils/sticker.py`: `convert_to_sticker` /
+  `aio_convert_to_sticker` pass `add_exif(name, packname)` into
+  `cv_to_webp`; when webp-rs embeds it, `saved_exif=True` and both
+  the webpmux subprocess and the PIL re-encode EXIF step are
+  skipped. Caps unchanged (712,000 with webpmux present in env /
+  512,000 otherwise — see M2-NOTES budget layers).
+- `neonize/tests/test_webp_rs.py`: unit tests for asset naming,
+  versioned paths, env override. (Local venv is incomplete —
+  `linkpreview` missing breaks even existing tests' collection;
+  run in CI.)
+- `neonize/.gitignore`: ignore downloaded `webp-rs-*` binaries.
+
+## Verified locally (`scripts/m3_integration_test.py`, 20 checks)
+
+Shim-logged binary invocations prove dispatch decisions:
+sync full-duration ladder (100 fr, 499,366 B incl. EXIF ≤ 512,000),
+sync not-broken, async path, still path untouched (shim never
+called), `compression_level=6` fallback, missing-binary fallback
+(download 404 → ffmpeg), and sticker-level: `convert_to_sticker`
+returns `saved_exif=True` with byte-exact EXIF (webpmux
+round-trip) at 394,194 B ≤ 712,000 cap.
+
+## Pending (M3 exit remainder)
+
+1. **Publish release assets**: upload webp-rs binaries to the
+   neonize GitHub repo under tag `webp-rs-v0.1.0`
+   (`webp-rs-linux-amd64`, `webp-rs-linux-arm64`,
+   `webp-rs-android-arm64`, …). Until then `ensure_webp_rs()`
+   404s and everything safely falls back to ffmpeg. Static/musl
+   builds are M4; a glibc-dynamic linux build would already work
+   on the bot's Debian-based image.
+2. **Live bot acceptance**: deploy neonize change + binary
+   (download or `NEONIZE_WEBP_RS_PATH`), run `.sticker -f` on a
+   normal video and on a view-once video (download path untouched
+   by this change — conversion input is identical), confirm
+   animated stickers arrive. Needs the production bot session.
+3. **4-core timing**: not measurable on this 8-core Android box
+   (full ladder ≈19 s here incl. 10 parallel attempts; single
+   encodes ~2 s). Record on the production box at acceptance.
+
+## Next (M4)
+
+Release engineering: musl static builds (x86_64+aarch64) in CI
+for both libwebp (via webpx vendored C) and — if/when direct
+libav decode replaces the ffmpeg pipe — FFmpeg; checksums;
+version sync between webp-rs releases and neonize.
+
+## Head-to-head timing vs ffmpeg path (2026-12-07)
+
+`scripts/bench_prodpath.py` — same neonize `cv_to_webp` call,
+production defaults (animated_gif=True, exif embedded on ours
+side), fresh process per run, warm caches, this 8-core box:
+
+| case | webp-rs | ffmpeg oracle | speedup |
+|---|---|---|---|
+| 4s clip, full-duration (1st probe fits) | 1.35 s | 3.52 s | 2.6x |
+| 10s clip, not-broken | 3.13 s, 510,240 B | 11.05 s, 1,058,466 B | 3.5x |
+| 10s clip, full ladder (~10 attempts) | 15.17 s, 499,366 B, 100 fr | 87.65 s, 502,736 B, 100 fr | 5.8x |
+
+Caveats: single run per cell (gaps are 3-6x, variance won't flip
+the conclusion); 8-core box here vs 4-core production — expect
+the ladder advantage to compress toward ~3-4x there (attempts are
+sequential in both, parallel only within each of ours). Bonus
+finding: with animated_gif=True the oracle's not-broken `-fs`
+cap does not hold at all (1,058,466 B out vs 512,000 cap,
+150 frames untruncated) — ours strictly fits.
+
+## Direct libav decode (2026-12-07, post-M3)
+
+The last ffmpeg subprocess inside webp-rs is gone from the default
+path: decode now goes through ffmpeg-next 9.1 (system libav here,
+FFmpeg 9.0.2/libavcodec 63) behind `--decode auto|libav|pipe`
+(default auto → libav; pipe kept as fallback, also the
+`--no-default-features` build). Neonize-side ffprobe for duration
+metadata is unchanged (outside webp-rs).
+
+Implementation (`src/decode.rs`): threaded decode (frame threading,
+auto count), swscale scale-to-content + transparent pad + RGBA
+convert (BICUBIC, matching the pipe chain), and fps conversion
+replicating ffmpeg's fps filter exactly — round-to-nearest slot
+assignment in exact rational arithmetic on pts ticks (f64 seconds
+mis-round .5 boundaries), last frame wins a slot, gap slots repeat
+the held frame, EOF flush emits the held slot only when it starts
+before stream end (last pts + interval). Only emitted frames are
+converted (dropped frames never touch swscale).
+
+Verification:
+- Outputs **byte-identical** to the pipe backend on mp4, gif,
+  PNG-sequence inputs, and the full 10-attempt ladder (every
+  attempt size matches the M2 pipe log; final file hash equal).
+  m1_parity.sh and m2_ladder.sh rerun green with libav default
+  (identical sizes/PSNR tables).
+- Speed: short clips in the M1 harness roughly halved total time
+  (testsrc 2.52s -> 1.25s, decode overhead gone). Interleaved A/B
+  on the 10s not-broken encode: pipe 3.93/4.10s vs libav
+  3.79/3.21s (modest edge). Full-ladder wall times on this box
+  vary 15-40s run-to-run with thermal state (sustained 8-core
+  load), so no ladder speedup is claimed from the backend swap —
+  encode attempts dominate there. The win is dependency removal:
+  the shipped binary no longer needs an ffmpeg executable.
+- Build note: bindgen needs libclang (`LIBCLANG_PATH=$PREFIX/lib`
+  on Termux; standard paths on CI). `--no-default-features`
+  builds pipe-only for header-less environments. Release assets
+  still need the vendored/musl build (M4) to be self-contained.
+
+## ffprobe elimination on the webp-rs path (2026-12-07)
+
+ffmpeg-next exposes container duration directly
+(`Input::duration()` in AV_TIME_BASE units, stream-duration
+fallback), so webp-rs grew a `probe` subcommand
+(`webp-rs probe --input X [--decode ...]` → JSON
+{duration, codec, width, height}; pipe backend uses ffprobe).
+Durations match ffprobe format durations exactly on mp4/gif/webm/
+PNG-sequence corpora (4.0s/10.0s/2.4s…) — same underlying demuxer
+value.
+
+neonize `cv_to_webp` (both classes) now probes via webp-rs when
+`animated_gif` is set and only calls `extract_info()` (ffprobe)
+lazily if the ffmpeg fallback is actually taken. Verified with an
+ffprobe shim on PATH: zero ffprobe invocations on the webp-rs
+path (shim log shows `probe` + `encode` instead), ffprobe still
+used on the fallback path. M3 integration test extended to 20+
+checks, all passing.
