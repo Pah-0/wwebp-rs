@@ -342,8 +342,8 @@ fn main() -> ExitCode {
                         .map(|c| format!("\"{c}\""))
                         .unwrap_or_else(|| "null".to_string());
                     println!(
-                        "{{\"duration\":{},\"codec\":{},\"width\":{},\"height\":{}}}",
-                        info.duration_seconds, codec, info.width, info.height
+                        "{{\"duration\":{},\"codec\":{},\"width\":{},\"height\":{},\"has_alpha\":{}}}",
+                        info.duration_seconds, codec, info.width, info.height, info.has_alpha
                     );
                 }
                 Err(e) => {

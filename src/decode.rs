@@ -184,22 +184,29 @@ pub fn decode_via_ffmpeg_pipe(
         "scale='if(gt(iw,ih),{content_size},-1)':'if(gt(iw,ih),-1,{content_size})',\
          fps={fps},pad={canvas}:{canvas}:-1:-1:color=white@0.0,format=rgba"
     );
+    // Same alpha rule as the libav backend: force the libvpx
+    // decoder when the stream carries alpha, so the ffmpeg CLI
+    // does not silently drop the alpha plane (native vp8/vp9
+    // decode ignores it). Best-effort probe: failure just means
+    // no forcing, i.e. previous behavior.
+    let mut decoder_args: Vec<String> = Vec::new();
+    if let Ok(info) = probe_pipe(input) {
+        if info.has_alpha {
+            match info.codec.as_deref() {
+                Some("vp9") => decoder_args = vec!["-c:v".into(), "libvpx-vp9".into()],
+                Some("vp8") => decoder_args = vec!["-c:v".into(), "libvpx".into()],
+                _ => {}
+            }
+        }
+    }
+    let t = format!("{max_seconds}");
+    let mut args: Vec<&str> = vec!["-v", "error"];
+    args.extend(decoder_args.iter().map(String::as_str));
+    args.extend([
+        "-i", input, "-vf", &vf, "-t", &t, "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+    ]);
     let output = Command::new("ffmpeg")
-        .args([
-            "-v",
-            "error",
-            "-i",
-            input,
-            "-vf",
-            &vf,
-            "-t",
-            &format!("{max_seconds}"),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgba",
-            "-",
-        ])
+        .args(&args)
         .output()
         .map_err(|e| DecodeError::Spawn(e.to_string()))?;
     if !output.status.success() {
@@ -235,6 +242,7 @@ pub struct ProbeInfo {
     pub codec: Option<String>,
     pub width: u32,
     pub height: u32,
+    pub has_alpha: bool,
 }
 
 /// Probe media metadata (duration/codec/dimensions) without decoding
@@ -277,12 +285,14 @@ fn parse_probe_kv(text: &str) -> ProbeInfo {
         codec: None,
         width: 0,
         height: 0,
+        has_alpha: false,
     };
     for line in text.lines() {
         if let Some((k, v)) = line.split_once('=') {
             match k.trim() {
                 "duration" => info.duration_seconds = v.trim().parse().unwrap_or(0.0),
                 "codec_name" => info.codec = Some(v.trim().to_string()),
+                "alpha_mode" | "TAG:alpha_mode" => info.has_alpha = v.trim() == "1",
                 "width" => info.width = v.trim().parse().unwrap_or(0),
                 "height" => info.height = v.trim().parse().unwrap_or(0),
                 _ => {}
@@ -300,7 +310,7 @@ fn probe_pipe(input: &str) -> Result<ProbeInfo> {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,width,height",
+            "stream=codec_name,width,height:stream_tags=alpha_mode",
             "-show_entries",
             "format=duration",
             "-of",
@@ -316,6 +326,28 @@ fn probe_pipe(input: &str) -> Result<ProbeInfo> {
         });
     }
     Ok(parse_probe_kv(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// WebM alpha lives in a separate alpha plane that only the
+/// libvpx decoders surface; FFmpeg's native vp8/vp9 decoders
+/// silently drop it (whole frame becomes opaque). Name of the
+/// decoder that preserves alpha for a codec id, if any.
+#[cfg(feature = "libav")]
+fn alpha_decoder_name(id: ffmpeg_next::codec::Id) -> Option<&'static str> {
+    match id {
+        ffmpeg_next::codec::Id::VP8 => Some("libvpx"),
+        ffmpeg_next::codec::Id::VP9 => Some("libvpx-vp9"),
+        _ => None,
+    }
+}
+
+/// Whether the stream carries an alpha channel. Matroska/WebM
+/// exposes it as the `alpha_mode` stream tag (TrackEntry
+/// AlphaMode element; ffmpeg's muxer writes it whenever the
+/// encoded stream has alpha).
+#[cfg(feature = "libav")]
+fn stream_has_alpha(stream: &ffmpeg_next::format::stream::Stream) -> bool {
+    stream.metadata().get("alpha_mode").as_deref() == Some("1")
 }
 
 #[cfg(feature = "libav")]
@@ -359,6 +391,7 @@ fn probe_libav(input: &str) -> Result<ProbeInfo> {
         codec,
         width: dec.width(),
         height: dec.height(),
+        has_alpha: stream_has_alpha(&stream),
     })
 }
 
@@ -584,16 +617,42 @@ fn decode_libav_frames(
     } else {
         1.0 / 25.0
     };
-    let mut ctx = ff::codec::context::Context::from_parameters(stream.parameters())
+    // VP8/VP9 WebM alpha: only the libvpx decoders surface the
+    // alpha plane; the native decoders silently encode opaque.
+    // Prefer libvpx when alpha is present, and fail loudly
+    // (callers fall back, e.g. neonize's ffmpeg path, which
+    // forces libvpx) when it is unavailable instead of
+    // dropping alpha. Vendored release builds have no libvpx,
+    // so alpha WebM takes the fallback path there.
+    let params = stream.parameters();
+    let alpha_decoder = if stream_has_alpha(&stream) {
+        match alpha_decoder_name(params.id()) {
+            Some(name) => Some(ff::codec::decoder::find_by_name(name).ok_or_else(|| {
+                err(format!(
+                    "{name} alpha channel present but the {name} decoder is not \
+                     available in this build; refusing to drop alpha"
+                ))
+            })?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let mut ctx = ff::codec::context::Context::from_parameters(params)
         .map_err(|e| err(e.to_string()))?;
     let mut tcfg = ff::codec::threading::Config::default();
     tcfg.count = 0; // auto
     tcfg.kind = ff::codec::threading::Type::Frame;
     ctx.set_threading(tcfg);
-    let mut decoder = ctx
-        .decoder()
-        .video()
-        .map_err(|e| err(e.to_string()))?;
+    let mut decoder = match alpha_decoder {
+        Some(codec) => ctx
+            .decoder()
+            .open_as(codec)
+            .map_err(|e| err(e.to_string()))?
+            .video()
+            .map_err(|e| err(e.to_string()))?,
+        None => ctx.decoder().video().map_err(|e| err(e.to_string()))?,
+    };
 
     let mut mixer = FpsMixer::new(fps, content_size, canvas, max_seconds, tb.numerator() as i64, tb.denominator() as i64);
     let mut frame = ff::frame::Video::empty();
@@ -713,6 +772,19 @@ mod tests {
         assert_eq!(info.duration_seconds, 4.004);
         assert_eq!(info.codec.as_deref(), Some("h264"));
         assert_eq!((info.width, info.height), (640, 360));
+        assert!(!info.has_alpha);
+    }
+
+    #[test]
+    fn parse_probe_kv_alpha_mode() {
+        let info = parse_probe_kv("codec_name=vp9\nwidth=640\nheight=360\nalpha_mode=1\nduration=3.000000\n");
+        assert_eq!(info.codec.as_deref(), Some("vp9"));
+        assert!(info.has_alpha);
+        let info = parse_probe_kv("codec_name=vp9\nalpha_mode=0\n");
+        assert!(!info.has_alpha);
+        // ffprobe prints stream tags as TAG:<key>=<value>
+        let info = parse_probe_kv("codec_name=vp9\nTAG:alpha_mode=1\n");
+        assert!(info.has_alpha);
     }
 
     #[test]
