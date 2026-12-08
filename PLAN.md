@@ -270,3 +270,18 @@ rational slot arithmetic. Outputs byte-identical to the pipe
 backend on mp4/gif/PNG/ladder corpora; m1_parity + m2_ladder
 rerun green. webp-rs no longer needs an ffmpeg executable (modulo
 dynamic libav until the M4 vendored/musl build). See M3-NOTES.md.
+
+
+## Release v0.1.0 (2026-12-08)
+
+Renamed to wwebp-rs and published as its own public repo
+(github.com/Pah-0/wwebp-rs). GitHub Actions release workflow
+(vendored static FFmpeg/libwebp) publishes assets under tag
+wwebp-rs-v0.1.0: linux-amd64 (musl) and android-arm64 verified
+green (android binary also run on a real device; neonize
+ensure-download verified live). linux-arm64 (aarch64-musl)
+deferred: musl.cc unreachable from GH runners, Ubuntu arm64
+musl-gcc atomics linking broken (also on the 140.* VPS), zigbuild
+blocked by ffmpeg-sys-next cross-prefix derivation. Remaining
+M3 exit items: live bot .sticker acceptance (normal + view-once)
+and 4-core production timing.

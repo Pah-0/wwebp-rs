@@ -146,3 +146,30 @@ ffprobe shim on PATH: zero ffprobe invocations on the webp-rs
 path (shim log shows `probe` + `encode` instead), ffprobe still
 used on the fallback path. M3 integration test extended to 20+
 checks, all passing.
+
+
+## Release v0.1.0 (2026-12-08)
+
+Repo renamed to **Pah-0/wwebp-rs** (crate/binary/assets renamed
+webp-rs → wwebp-rs throughout; neonize download URL/tag updated
+to match, assets `wwebp-rs-{os}-{arch}` under tag
+`wwebp-rs-v0.1.0`).
+
+Published assets (CI: vendored FFmpeg + libwebp, kernel-level
+smoke tests per job):
+
+- `wwebp-rs-linux-amd64` (28.8 MB, static-pie musl) — green.
+- `wwebp-rs-android-arm64` (20.7 MB, Android 26+, NDK r26 via
+  cargo-ndk; vendored ffmpeg-sys-next with a one-line `parent()`
+  fix for its android llvm-tool lookup) — green, and verified
+  running on a real Android device here (probe + full encode +
+  EXIF round-trip). neonize's `ensure_webp_rs()` download path
+  verified live against this release.
+
+Pending: `wwebp-rs-linux-arm64` (aarch64-musl). Blockers found:
+musl.cc unreachable from GH runners; Ubuntu arm64 musl-gcc links
+glibc libgcc (atomics configure test fails identically on GH
+ARM runners and on the oracle VPS — same Ubuntu 24.04);
+zigbuild hits ffmpeg-sys-next cross-prefix derivation. The VPS
+(root ssh works, 4 cores/23 GiB, disk 93% full with no NDK
+installed) remains an option once space/NDK are sorted.

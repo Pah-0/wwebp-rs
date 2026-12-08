@@ -61,7 +61,11 @@ cargo test
 - M3 neonize integration: done in the neonize repo (binary asset
   download + dispatch with ffmpeg fallback); live bot acceptance
   and release-asset publishing in progress.
-- M4 (next): reproducible musl static release builds + CI.
+- M4: reproducible release builds via GitHub Actions
+  (`.github/workflows/release.yml`, vendored FFmpeg/libwebp).
+  v0.1.0 published with `wwebp-rs-linux-amd64` (static musl) and
+  `wwebp-rs-android-arm64` assets; `wwebp-rs-linux-arm64` pending
+  a working cross toolchain (see M3-NOTES.md).
 
 ## License
 
