@@ -1672,6 +1672,14 @@ fn main() {
         .ctypes_prefix("libc")
         // https://github.com/rust-lang/rust-bindgen/issues/550
         .blocklist_type("max_align_t")
+        // Clang's <immintrin.h> pulls in the AMX tile helpers:
+        // __tile1024i_str wraps a 1024-bit vector with 64-byte
+        // alignment, which bindgen renders with conflicting
+        // packed/align hints plus an overflowing layout
+        // assertion (E0587/E0080). FFmpeg never references
+        // them. (vendored patch)
+        .blocklist_type("__tile1024i_str")
+        .blocklist_type("_tile1024i")
         .blocklist_function("_.*")
         // Blocklist functions with u128 in signature.
         // https://github.com/zmwangx/rust-ffmpeg-sys/issues/1
