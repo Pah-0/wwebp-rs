@@ -142,11 +142,17 @@ def main():
     check("sync not-broken: size <= 512000", len(out) <= 512000, f"{len(out)} bytes")
     check("sync not-broken: exif round-trip", webpmux_get_exif(out) == EXIF)
 
-    # 3. animated_gif=False -> ffmpeg fallback (shim untouched)
+    # 3. Explicit still encode -> ffmpeg fallback (shim untouched);
+    #    plain animated video (animated_gif unset) -> wwebp-rs.
     clear_shim()
-    out = ff.FFmpeg(str(short4)).cv_to_webp(animated_gif=False)
+    out = ff.FFmpeg(str(short4)).cv_to_webp(animated_gif=False, animated=False)
     check("still path: shim NOT called", shim_calls() == "")
     check("still path: valid webp", out[:4] == b"RIFF")
+
+    clear_shim()
+    out = ff.FFmpeg(str(short4)).cv_to_webp(animated_gif=False, enforce_not_broken=True)
+    check("plain animated video: shim called", "encode" in shim_calls())
+    check("plain animated video: valid webp", out[:4] == b"RIFF")
 
     # 4. compression_level != 4 -> ffmpeg fallback
     clear_shim()
@@ -205,7 +211,7 @@ def main():
               "probe --input" in shim_calls() and "encode" in shim_calls())
         check("probe path: valid output", out[:4] == b"RIFF" and len(out) <= 512000)
         fflog.write_text("")
-        out = ff.FFmpeg(str(short4)).cv_to_webp(animated_gif=False)
+        out = ff.FFmpeg(str(short4)).cv_to_webp(animated_gif=False, animated=False)
         check("fallback path: ffprobe called (extract_info)", fflog.read_text() != "")
     finally:
         os.environ["PATH"] = old_path
