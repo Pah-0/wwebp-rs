@@ -62,10 +62,17 @@ cargo test
   download + dispatch with ffmpeg fallback); live bot acceptance
   and release-asset publishing in progress.
 - M4: reproducible release builds via GitHub Actions
-  (`.github/workflows/release.yml`, vendored FFmpeg/libwebp).
-  v0.1.0 published with `wwebp-rs-linux-amd64` (static musl) and
-  `wwebp-rs-android-arm64` assets; `wwebp-rs-linux-arm64` pending
-  a working cross toolchain (see M3-NOTES.md).
+  (per-OS workflows `release-linux.yml`, `release-macos.yml`,
+  `release-windows.yml`, `release-android.yml`; vendored
+  FFmpeg/libwebp). v0.1.0 ships 13 assets
+  `wwebp-rs-{os}-{arch}`: linux {amd64,arm64,386,riscv64},
+  darwin {amd64,arm64}, windows {amd64,386,arm64}.exe,
+  android {arm64,amd64,arm,386}. Static musl on Linux (sysroots
+  from Pah-0/binary-builder), Mach-O on macOS, MinGW/gnu/
+  gnullvm on Windows, NDK r26/API 26 on Android.
+  `linux-s390x` is the one neonize platform without an asset
+  (no rustup std for s390x-musl); neonize falls back to ffmpeg
+  there, as for any missing asset (see M3-NOTES.md).
 
 ## License
 

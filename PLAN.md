@@ -275,13 +275,15 @@ dynamic libav until the M4 vendored/musl build). See M3-NOTES.md.
 ## Release v0.1.0 (2026-12-08)
 
 Renamed to wwebp-rs and published as its own public repo
-(github.com/Pah-0/wwebp-rs). GitHub Actions release workflow
-(vendored static FFmpeg/libwebp) publishes assets under tag
-wwebp-rs-v0.1.0: linux-amd64 (musl) and android-arm64 verified
-green (android binary also run on a real device; neonize
-ensure-download verified live). linux-arm64 (aarch64-musl)
-deferred: musl.cc unreachable from GH runners, Ubuntu arm64
-musl-gcc atomics linking broken (also on the 140.* VPS), zigbuild
-blocked by ffmpeg-sys-next cross-prefix derivation. Remaining
-M3 exit items: live bot .sticker acceptance (normal + view-once)
-and 4-core production timing.
+(github.com/Pah-0/wwebp-rs). GitHub Actions release workflows
+(vendored static FFmpeg/libwebp, split per-OS in
+release-{linux,macos,windows,android}.yml) publish 13 assets
+under tag wwebp-rs-v0.1.0: linux {amd64,arm64,386,riscv64},
+darwin {amd64,arm64}, windows {amd64,386,arm64}.exe,
+android {arm64,amd64,arm,386} (see M3-NOTES.md "Full platform
+matrix" for toolchain details; musl sysroots come from
+Pah-0/binary-builder musl-v1.2.5-r2). linux-s390x remains
+ffmpeg-fallback only: no rustup std for s390x-musl exists
+(stable/nightly), and nightly -Zbuild-std cannot static-link.
+Remaining M3 exit items: live bot .sticker acceptance (normal
++ view-once) and 4-core production timing.

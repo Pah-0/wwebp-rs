@@ -173,3 +173,48 @@ ARM runners and on the oracle VPS — same Ubuntu 24.04);
 zigbuild hits ffmpeg-sys-next cross-prefix derivation. The VPS
 (root ssh works, 4 cores/23 GiB, disk 93% full with no NDK
 installed) remains an option once space/NDK are sorted.
+
+
+## Full platform matrix (2026-12-08)
+
+Supersedes the Pending note above. Release CI was split from a
+single 14-job workflow into per-OS workflows
+(`release-linux.yml`, `release-macos.yml`, `release-windows.yml`,
+`release-android.yml`), each iterating independently; all jobs
+green. v0.1.0 assets (13): linux {amd64,arm64,386,riscv64},
+darwin {amd64,arm64}, windows {amd64,386,arm64}.exe,
+android {arm64,amd64,arm,386} — neonize's full platform set
+except linux-s390x, which stays ffmpeg-fallback (rustup ships
+no std for s390x-unknown-linux-musl, stable or nightly;
+nightly -Zbuild-std static linking lacks crt objects — see
+release-linux.yml header).
+
+Toolchain notes (all bit us once; recorded so they don't again):
+
+- Linux musl sysroots are built by Pah-0/binary-builder
+  (`musl-v1.2.5-r2`, quic/musl 1.2.5) and pulled as tarballs.
+  arm64: native ARM runner + clang `--sysroot` wrapper (Ubuntu
+  arm64 musl-gcc links glibc libgcc → `__getauxval@@GLIBC_2.17`;
+  musl.cc unreachable from GH runners). 386/riscv64: clang+LLD
+  with the cross-GCC libdir supplying crtbegin/libgcc only
+  (cross-GCC as driver pulls glibc libm.a ahead of musl);
+  `+crt-static` (prebuilt std defaults dynamic there).
+  FFmpeg riscv asm needs GNU as (clang IAS rejects its macros):
+  `<prefix>-as` routes through the cross-GCC driver.
+- Windows: FFmpeg target-os is `mingw32` (gnu/gnullvm), never
+  `windows` (vendored ffmpeg-sys-next fix); `--enable-pthreads`
+  must not be passed for windows targets (configure dies when
+  w32threads probing succeeds). arm64 is
+  `aarch64-pc-windows-gnullvm` via llvm-mingw UCRT (imports:
+  api-ms-win-crt-* + KERNEL32 only). Workflow pinned to
+  ubuntu-24.04: libclang 21 mis-parses xmmintrin.h for
+  x86_64-pc-windows-gnu, and libclang-18 bindgen needs the AMX
+  tile helpers opaque (`__tile1024i_str`) and the d3d12va
+  wrapper gated on `<d3d12video.h>` (absent in 24.04 mingw).
+- macOS: clang wrappers use canonical triples
+  (arm64/x86_64-apple-macos11.0); Rust triples make clang hunt
+  for a prefixed ld. Prefixed binutils are exec scripts, not
+  symlinks (macOS shims dispatch on argv0).
+- Android: cargo-ndk, NDK r26/API 26, explicit bindgen
+  `--target` per ABI (32-bit layout assertions). Smoke is
+  ELF-only: qemu-user cannot run Android binaries.
