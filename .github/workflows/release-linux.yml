@@ -1,0 +1,203 @@
+name: Release (Linux)
+
+# Linux assets of the wwebp-rs release (see release.yml notes in
+# git history / M3-NOTES.md): linux-{amd64,arm64,386,riscv64}.
+# linux-s390x is deferred: rustup ships no std for
+# s390x-unknown-linux-musl (stable or nightly); nightly
+# -Zbuild-std produces only a dynamic binary (static linking
+# lacks crt objects in build-std mode). neonize falls back to
+# ffmpeg there, as with any missing asset.
+#
+# Toolchains: apt musl-gcc (amd64), clang + quic-musl sysroot
+# from Pah-0/binary-builder (arm64, native ARM runner),
+# cross-GCC + quic-musl sysroot (386/riscv64). Exotic targets
+# build with +crt-static (their prebuilt std defaults dynamic).
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags: ["wwebp-rs-v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: wwebp-rs-linux-amd64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - asset: wwebp-rs-linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            musl_arch: aarch64
+            cc_prefix: aarch64-linux-musl
+            clang_triple: aarch64-linux-musl
+          - asset: wwebp-rs-linux-386
+            runner: ubuntu-latest
+            target: i686-unknown-linux-musl
+            musl_arch: i386
+            cc_prefix: i686-linux-musl
+            clang_triple: i686-linux-musl
+            cross_gcc: i686-linux-gnu
+            apt_extra: gcc-i686-linux-gnu
+          - asset: wwebp-rs-linux-riscv64
+            runner: ubuntu-latest
+            target: riscv64gc-unknown-linux-musl
+            musl_arch: riscv64
+            cc_prefix: riscv64-linux-musl
+            clang_triple: riscv64-linux-musl
+            cross_gcc: riscv64-linux-gnu
+            apt_extra: gcc-riscv64-linux-gnu
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools nasm clang libclang-dev ffmpeg qemu-user ${{ matrix.apt_extra }}
+
+      - name: Pull musl sysroot (non-amd64)
+        if: matrix.musl_arch != ''
+        run: |
+          curl -fsSL https://github.com/Pah-0/binary-builder/releases/download/musl-v1.2.5-r2/musl-${{ matrix.musl_arch }}-sysroot.tar.gz | tar -xz -C "$HOME"
+          cat "$HOME/musl-${{ matrix.musl_arch }}/musl-sysroot-info.txt"
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo + vendored builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: vendored-${{ matrix.target }}-v3-linux-${{ hashFiles('Cargo.lock', '.github/workflows/release-linux.yml') }}
+          restore-keys: |
+            vendored-${{ matrix.target }}-v3-linux-
+
+      - name: Configure target environment
+        run: |
+          T_UP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          T_LO=$(echo "${{ matrix.target }}" | tr 'A-Z-' 'a-z_')
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
+            L=musl-gcc
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_AR=ar" >> "$GITHUB_ENV"
+            mkdir -p "$HOME/.local/bin"
+            for tool in ar nm ranlib strip ld objdump objcopy g++; do
+              ln -sf "$(command -v $tool)" "$HOME/.local/bin/musl-$tool"
+            done
+            echo "PATH=$HOME/.local/bin:$PATH" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.musl_arch }}" = "aarch64" ]; then
+            MUSL_SYSROOT="$HOME/musl-aarch64"
+            TBIN="$HOME/musl-toolchain/bin"
+            mkdir -p "$TBIN"
+            printf '#!/bin/sh\nexec clang --target=aarch64-linux-musl --sysroot=%s -static "$@"\n' "$MUSL_SYSROOT" > "$TBIN/aarch64-linux-musl-gcc"
+            printf '#!/bin/sh\nexec clang++ --target=aarch64-linux-musl --sysroot=%s -static "$@"\n' "$MUSL_SYSROOT" > "$TBIN/aarch64-linux-musl-g++"
+            chmod +x "$TBIN/aarch64-linux-musl-gcc" "$TBIN/aarch64-linux-musl-g++"
+            for tool in ar nm ranlib strip ld objdump objcopy; do
+              ln -sf "$(command -v $tool)" "$TBIN/aarch64-linux-musl-$tool"
+            done
+            L="$TBIN/aarch64-linux-musl-gcc"
+            C="$TBIN/aarch64-linux-musl-g++"
+            echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+            echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$TBIN/aarch64-linux-musl-ar" >> "$GITHUB_ENV"
+            echo "SYSROOT=$MUSL_SYSROOT" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=aarch64-linux-musl --sysroot=$MUSL_SYSROOT" >> "$GITHUB_ENV"
+          else
+            MUSL_SYSROOT="$HOME/musl-${{ matrix.musl_arch }}"
+            TBIN="$HOME/musl-toolchain/bin"
+            mkdir -p "$TBIN"
+            printf '#!/bin/sh\nexec %s-gcc --sysroot=%s -static "$@"\n' "${{ matrix.cross_gcc }}" "$MUSL_SYSROOT" > "$TBIN/${{ matrix.cc_prefix }}-gcc"
+            printf '#!/bin/sh\nexec %s-g++ --sysroot=%s -static "$@"\n' "${{ matrix.cross_gcc }}" "$MUSL_SYSROOT" > "$TBIN/${{ matrix.cc_prefix }}-g++"
+            chmod +x "$TBIN/${{ matrix.cc_prefix }}-gcc" "$TBIN/${{ matrix.cc_prefix }}-g++"
+            for tool in ar nm ranlib strip ld objdump objcopy; do
+              ln -sf "$(command -v ${{ matrix.cross_gcc }}-$tool)" "$TBIN/${{ matrix.cc_prefix }}-$tool"
+            done
+            L="$TBIN/${{ matrix.cc_prefix }}-gcc"
+            C="$TBIN/${{ matrix.cc_prefix }}-g++"
+            echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+            echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$TBIN/${{ matrix.cc_prefix }}-ar" >> "$GITHUB_ENV"
+            echo "SYSROOT=$MUSL_SYSROOT" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=${{ matrix.clang_triple }} --sysroot=$MUSL_SYSROOT" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+          fi
+          LC=$(ldconfig -p 2>/dev/null | awk '/libclang(-[0-9]+)?\.so/{print $NF; exit}')
+          if [ -z "$LC" ]; then LC=$(find /usr/lib -name 'libclang*.so*' -type f 2>/dev/null | head -n 1); fi
+          if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
+          true
+
+      - name: Build (vendored, static)
+        run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
+
+      - name: Dump FFmpeg config.log on failure
+        if: failure()
+        run: find target -name config.log -print -exec tail -n 60 {} \; || true
+
+      - name: Smoke test (native or qemu)
+        run: |
+          BIN="target/${{ matrix.target }}/release/wwebp-rs"
+          file "$BIN"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            -i testsrc2=size=640x360:rate=30:duration=3 \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 /tmp/clip.mp4
+          case "${{ matrix.target }}" in
+            i686-unknown-linux-musl) RUN="qemu-i386" ;;
+            riscv64gc-unknown-linux-musl) RUN="qemu-riscv64" ;;
+            *) RUN="" ;;
+          esac
+          $RUN "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
+          $RUN "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
+          $RUN "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
+          echo "smoke ok"
+
+      - name: Stage asset
+        run: |
+          cp "target/${{ matrix.target }}/release/wwebp-rs" "${{ matrix.asset }}"
+          strip "${{ matrix.asset }}" || true
+          chmod +x "${{ matrix.asset }}"
+          ls -l "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
+          fail_on_unmatched_files: true

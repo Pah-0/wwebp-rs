@@ -1,0 +1,152 @@
+name: Release (Windows)
+
+# Windows assets: windows-{amd64,386,arm64}.exe
+# - amd64/386: mingw-w64 GCC cross (apt), +crt-static Rust.
+# - arm64: aarch64-pc-windows-gnullvm (no *-windows-gnu Rust
+#   target exists for arm64) via llvm-mingw UCRT clang/lld;
+#   imports are api-ms-win-crt-* + KERNEL32 only.
+# FFmpeg configure target-os is fixed in our vendored
+# ffmpeg-sys-next (mingw32 for gnu/gnullvm, win32 for msvc);
+# upstream passed "windows", which FFmpeg rejects.
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags: ["wwebp-rs-v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: wwebp-rs-windows-amd64.exe
+            target: x86_64-pc-windows-gnu
+            family: windows-gnu
+            mingw_prefix: x86_64-w64-mingw32
+            clang_triple: x86_64-pc-windows-gnu
+            apt_extra: gcc-mingw-w64-x86-64
+          - asset: wwebp-rs-windows-386.exe
+            target: i686-pc-windows-gnu
+            family: windows-gnu
+            mingw_prefix: i686-w64-mingw32
+            clang_triple: i686-pc-windows-gnu
+            apt_extra: gcc-mingw-w64-i686
+          - asset: wwebp-rs-windows-arm64.exe
+            target: aarch64-pc-windows-gnullvm
+            family: windows-gnullvm
+            clang_triple: aarch64-pc-windows-gnu
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm clang libclang-dev ${{ matrix.apt_extra }}
+
+      - name: Install llvm-mingw (gnullvm)
+        if: matrix.family == 'windows-gnullvm'
+        run: |
+          mkdir -p "$HOME/llvm-mingw"
+          curl -fsSL https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz | tar -xJ -C "$HOME/llvm-mingw" --strip-components=1
+          "$HOME/llvm-mingw/bin/aarch64-w64-mingw32-clang" --version | head -n1
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo + vendored builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: vendored-${{ matrix.target }}-v3-windows-${{ hashFiles('Cargo.lock', '.github/workflows/release-windows.yml') }}
+          restore-keys: |
+            vendored-${{ matrix.target }}-v3-windows-
+
+      - name: Configure target environment
+        run: |
+          T_UP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          T_LO=$(echo "${{ matrix.target }}" | tr 'A-Z-' 'a-z_')
+          if [ "${{ matrix.family }}" = "windows-gnu" ]; then
+            L="${{ matrix.mingw_prefix }}-gcc"
+            C="${{ matrix.mingw_prefix }}-g++"
+            AR="${{ matrix.mingw_prefix }}-ar"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+            echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+            echo "SYSROOT=/usr/${{ matrix.mingw_prefix }}" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=${{ matrix.clang_triple }} --sysroot=/usr/${{ matrix.mingw_prefix }}" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static-libgcc -C link-arg=-static-libstdc++" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static-libgcc -C link-arg=-static-libstdc++" >> "$GITHUB_ENV"
+          else
+            TBIN="$HOME/llvm-mingw/bin"
+            L="$TBIN/aarch64-w64-mingw32-clang"
+            C="$TBIN/aarch64-w64-mingw32-clang++"
+            AR="$TBIN/aarch64-w64-mingw32-ar"
+            echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+            echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+            echo "SYSROOT=$HOME/llvm-mingw/aarch64-w64-mingw32" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=${{ matrix.clang_triple }} --sysroot=$HOME/llvm-mingw/aarch64-w64-mingw32 -I$HOME/llvm-mingw/aarch64-w64-mingw32/include/ucrt" >> "$GITHUB_ENV"
+          fi
+          LC=$(ldconfig -p 2>/dev/null | awk '/libclang(-[0-9]+)?\.so/{print $NF; exit}')
+          if [ -z "$LC" ]; then LC=$(find /usr/lib -name 'libclang*.so*' -type f 2>/dev/null | head -n 1); fi
+          if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
+          true
+
+      - name: Build (vendored, static)
+        run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
+
+      - name: Dump FFmpeg config.log on failure
+        if: failure()
+        run: find target -name config.log -print -exec tail -n 60 {} \; || true
+
+      - name: Smoke test (PE checks only)
+        run: |
+          BIN="target/${{ matrix.target }}/release/wwebp-rs.exe"
+          file "$BIN"
+          (objdump -p "$BIN" 2>/dev/null || llvm-objdump -p "$BIN") | grep -i 'DLL Name' || true
+          echo "windows smoke: PE checks only (no execution env in CI)"
+
+      - name: Stage asset
+        run: |
+          cp "target/${{ matrix.target }}/release/wwebp-rs.exe" "${{ matrix.asset }}"
+          strip "${{ matrix.asset }}" 2>/dev/null || "$HOME/llvm-mingw/bin/llvm-strip" "${{ matrix.asset }}" 2>/dev/null || true
+          chmod +x "${{ matrix.asset }}"
+          ls -l "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
+          fail_on_unmatched_files: true

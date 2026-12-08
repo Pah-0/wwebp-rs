@@ -1,0 +1,127 @@
+name: Release (macOS)
+
+# Darwin assets: darwin-{arm64,amd64}. Built on macos-latest
+# (arm64): arm64 natively, amd64 cross via clang --target.
+# Wrapper scripts use canonical clang triples
+# (arm64/x86_64-apple-macos11.0): passing the Rust triple
+# (aarch64-apple-darwin) makes clang hunt for a prefixed ld
+# and fail. Wrapper *filenames* keep the Rust triple so
+# ffmpeg-sys-next derives the right cross-prefix.
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags: ["wwebp-rs-v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.asset }}
+    runs-on: macos-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset: wwebp-rs-darwin-arm64
+            target: aarch64-apple-darwin
+            clang_triple: arm64-apple-macos11.0
+          - asset: wwebp-rs-darwin-amd64
+            target: x86_64-apple-darwin
+            clang_triple: x86_64-apple-macos11.0
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies (macOS)
+        run: brew install nasm llvm ffmpeg
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo + vendored builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: vendored-${{ matrix.target }}-v3-macos-${{ hashFiles('Cargo.lock', '.github/workflows/release-macos.yml') }}
+          restore-keys: |
+            vendored-${{ matrix.target }}-v3-macos-
+
+      - name: Configure target environment
+        run: |
+          T_UP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          T_LO=$(echo "${{ matrix.target }}" | tr 'A-Z-' 'a-z_')
+          TBIN="$HOME/darwin-toolchain/bin"
+          mkdir -p "$TBIN"
+          printf '#!/bin/sh\nexec clang --target=%s "$@"\n' "${{ matrix.clang_triple }}" > "$TBIN/${{ matrix.target }}-gcc"
+          printf '#!/bin/sh\nexec clang++ --target=%s "$@"\n' "${{ matrix.clang_triple }}" > "$TBIN/${{ matrix.target }}-g++"
+          chmod +x "$TBIN/${{ matrix.target }}-gcc" "$TBIN/${{ matrix.target }}-g++"
+          for tool in ar nm ranlib strip objdump objcopy; do
+            ln -sf "$(command -v $tool)" "$TBIN/${{ matrix.target }}-$tool"
+          done
+          L="$TBIN/${{ matrix.target }}-gcc"
+          C="$TBIN/${{ matrix.target }}-g++"
+          echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+          echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+          echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+          echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+          echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+          echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+          echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+          echo "TARGET_AR=$TBIN/${{ matrix.target }}-ar" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+          if [ -d "$(brew --prefix llvm)/lib" ]; then
+            echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> "$GITHUB_ENV"
+          fi
+          true
+
+      - name: Build (vendored, static)
+        run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
+
+      - name: Dump FFmpeg config.log on failure
+        if: failure()
+        run: find target -name config.log -print -exec tail -n 60 {} \; || true
+
+      - name: Smoke test (native; amd64 via Rosetta if present)
+        run: |
+          BIN="target/${{ matrix.target }}/release/wwebp-rs"
+          file "$BIN"
+          ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            -i testsrc2=size=640x360:rate=30:duration=3 \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 /tmp/clip.mp4
+          if "$BIN" probe --input /tmp/clip.mp4 >/dev/null 2>&1; then
+            "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
+            "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
+            "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
+            echo "smoke ok (executed)"
+          else
+            echo "binary does not execute on this host (x86_64 cross, no Rosetta); Mach-O check only"
+          fi
+
+      - name: Stage asset
+        run: |
+          cp "target/${{ matrix.target }}/release/wwebp-rs" "${{ matrix.asset }}"
+          strip "${{ matrix.asset }}" || true
+          chmod +x "${{ matrix.asset }}"
+          ls -l "${{ matrix.asset }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
+          fail_on_unmatched_files: true

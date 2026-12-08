@@ -225,6 +225,15 @@ fn get_ffmpeg_target_os() -> String {
     let cargo_target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     match cargo_target_os.as_str() {
         "ios" | "tvos" => "darwin".to_string(),
+        // FFmpeg's configure rejects target-os "windows"; it wants
+        // "mingw32" for gnu/gnullvm and "win32" for msvc.
+        "windows" => {
+            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                "win32".to_string()
+            } else {
+                "mingw32".to_string()
+            }
+        }
         _ => cargo_target_os,
     }
 }
