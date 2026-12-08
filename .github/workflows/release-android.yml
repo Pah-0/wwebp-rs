@@ -28,18 +28,22 @@ jobs:
             target: aarch64-linux-android
             ndk_abi: arm64-v8a
             clang_triple: aarch64-linux-android
+            libvpx_target: arm64-android-gcc
           - asset: wwebp-rs-android-amd64
             target: x86_64-linux-android
             ndk_abi: x86_64
             clang_triple: x86_64-linux-android
+            libvpx_target: x86_64-android-gcc
           - asset: wwebp-rs-android-arm
             target: armv7-linux-androideabi
             ndk_abi: armeabi-v7a
             clang_triple: armv7a-linux-androideabi
+            libvpx_target: armv7-android-gcc
           - asset: wwebp-rs-android-386
             target: i686-linux-android
             ndk_abi: x86
             clang_triple: i686-linux-android
+            libvpx_target: x86-android-gcc
 
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +51,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm clang libclang-dev
+          sudo apt-get install -y nasm clang libclang-dev perl diffutils
 
       - name: Install Android NDK
         id: ndk
@@ -67,9 +71,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-${{ matrix.target }}-v3-android-${{ hashFiles('Cargo.lock', '.github/workflows/release-android.yml') }}
+          key: vendored-${{ matrix.target }}-v4-android-${{ hashFiles('Cargo.lock', '.github/workflows/release-android.yml') }}
           restore-keys: |
-            vendored-${{ matrix.target }}-v3-android-
+            vendored-${{ matrix.target }}-v4-android-
 
       - name: Configure target environment
         run: |
@@ -90,6 +94,24 @@ jobs:
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk
+
+      - name: Cache libvpx tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/libvpx-1.16.0
+          key: libvpx-1.16.0
+
+      - name: Build libvpx (static, decoder-only)
+        env:
+          LIBVPX_TARGET: ${{ matrix.libvpx_target }}
+          LIBVPX_PREFIX: ${{ github.workspace }}/libvpx-out
+        run: |
+          PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$PRE/${{ matrix.clang_triple }}26-clang"
+          export CXX="$PRE/${{ matrix.clang_triple }}26-clang++"
+          sh scripts/build-libvpx.sh
+          echo "LIBVPX_PREFIX=$LIBVPX_PREFIX" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$LIBVPX_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Build (vendored, static, via cargo-ndk)
         run: cargo ndk -t ${{ matrix.ndk_abi }} -P 26 build --release --locked --no-default-features --features libav,vendored

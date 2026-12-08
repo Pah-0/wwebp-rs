@@ -28,15 +28,17 @@ jobs:
           - asset: wwebp-rs-darwin-arm64
             target: aarch64-apple-darwin
             clang_triple: arm64-apple-macos11.0
+            libvpx_target: arm64-darwin20-gcc
           - asset: wwebp-rs-darwin-amd64
             target: x86_64-apple-darwin
             clang_triple: x86_64-apple-macos11.0
+            libvpx_target: x86_64-darwin20-gcc
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Install build dependencies (macOS)
-        run: brew install nasm llvm ffmpeg
+        run: brew install nasm llvm ffmpeg perl
 
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
@@ -50,9 +52,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-${{ matrix.target }}-v3-macos-${{ hashFiles('Cargo.lock', '.github/workflows/release-macos.yml') }}
+          key: vendored-${{ matrix.target }}-v4-macos-${{ hashFiles('Cargo.lock', '.github/workflows/release-macos.yml') }}
           restore-keys: |
-            vendored-${{ matrix.target }}-v3-macos-
+            vendored-${{ matrix.target }}-v4-macos-
 
       - name: Configure target environment
         run: |
@@ -85,6 +87,23 @@ jobs:
           fi
           true
 
+      - name: Cache libvpx tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/libvpx-1.16.0
+          key: libvpx-1.16.0
+
+      - name: Build libvpx (static, decoder-only)
+        env:
+          LIBVPX_TARGET: ${{ matrix.libvpx_target }}
+          LIBVPX_PREFIX: ${{ github.workspace }}/libvpx-out
+          CC: ${{ env.TARGET_CC }}
+          CXX: ${{ env.TARGET_CXX }}
+        run: |
+          sh scripts/build-libvpx.sh
+          echo "LIBVPX_PREFIX=$LIBVPX_PREFIX" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$LIBVPX_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+
       - name: Build (vendored, static)
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
 
@@ -103,6 +122,12 @@ jobs:
             "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
             "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
             "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
+            ffmpeg -hide_banner -loglevel error -y -f lavfi \
+              -i testsrc2=size=640x360:rate=30:duration=3 \
+              -vf "format=yuva420p,geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lt(X,320),0,255)',format=yuva420p" \
+              -c:v libvpx-vp9 -lossless 1 -b:v 0 /tmp/alpha.webm
+            "$BIN" probe --input /tmp/alpha.webm | grep -q '"has_alpha":true'
+            "$BIN" encode --input /tmp/alpha.webm --output /tmp/alpha-out.webp --enforce-full-duration
             echo "smoke ok (executed)"
           else
             echo "binary does not execute on this host (x86_64 cross, no Rosetta); Mach-O check only"

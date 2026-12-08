@@ -35,17 +35,20 @@ jobs:
             family: windows-gnu
             mingw_prefix: x86_64-w64-mingw32
             clang_triple: x86_64-pc-windows-gnu
+            libvpx_target: x86_64-win64-gcc
             apt_extra: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
           - asset: wwebp-rs-windows-386.exe
             target: i686-pc-windows-gnu
             family: windows-gnu
             mingw_prefix: i686-w64-mingw32
             clang_triple: i686-pc-windows-gnu
+            libvpx_target: x86-win32-gcc
             apt_extra: gcc-mingw-w64-i686 g++-mingw-w64-i686
           - asset: wwebp-rs-windows-arm64.exe
             target: aarch64-pc-windows-gnullvm
             family: windows-gnullvm
             clang_triple: aarch64-pc-windows-gnu
+            libvpx_target: arm64-win64-gcc
 
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +56,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm clang libclang-dev ${{ matrix.apt_extra }}
+          sudo apt-get install -y nasm clang libclang-dev perl diffutils ${{ matrix.apt_extra }}
 
       - name: Install llvm-mingw (gnullvm)
         if: matrix.family == 'windows-gnullvm'
@@ -74,9 +77,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-${{ matrix.target }}-v3-windows-${{ hashFiles('Cargo.lock', '.github/workflows/release-windows.yml') }}
+          key: vendored-${{ matrix.target }}-v4-windows-${{ hashFiles('Cargo.lock', '.github/workflows/release-windows.yml') }}
           restore-keys: |
-            vendored-${{ matrix.target }}-v3-windows-
+            vendored-${{ matrix.target }}-v4-windows-
 
       - name: Configure target environment
         run: |
@@ -121,6 +124,23 @@ jobs:
           if [ -z "$LC" ]; then LC=$(find /usr/lib -name 'libclang*.so*' -type f 2>/dev/null | head -n 1); fi
           if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
           true
+
+      - name: Cache libvpx tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/libvpx-1.16.0
+          key: libvpx-1.16.0
+
+      - name: Build libvpx (static, decoder-only)
+        env:
+          LIBVPX_TARGET: ${{ matrix.libvpx_target }}
+          LIBVPX_PREFIX: ${{ github.workspace }}/libvpx-out
+          CC: ${{ env.TARGET_CC }}
+          CXX: ${{ env.TARGET_CXX }}
+        run: |
+          sh scripts/build-libvpx.sh
+          echo "LIBVPX_PREFIX=$LIBVPX_PREFIX" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$LIBVPX_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Build (vendored, static)
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
