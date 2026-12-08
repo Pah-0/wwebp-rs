@@ -27,6 +27,9 @@ jobs:
           - asset: wwebp-rs-linux-amd64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
+          - asset: wwebp-rs-linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
           - asset: wwebp-rs-android-arm64
             runner: ubuntu-latest
             target: aarch64-linux-android
@@ -45,6 +48,17 @@ jobs:
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26
+
+      - name: Pull musl sysroot (arm64-musl)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          # Clean aarch64-musl sysroot built from quic/musl by
+          # Pah-0/binary-builder (musl-sysroot workflow). Ubuntu
+          # arm64 musl-gcc is unusable for static musl (its libgcc
+          # references glibc __getauxval), so the C toolchain here
+          # is clang + this sysroot (see Configure step).
+          curl -fsSL https://github.com/Pah-0/binary-builder/releases/download/musl-v1.2.5-r1/musl-aarch64-sysroot.tar.gz | tar -xz -C "$HOME"
+          cat "$HOME/musl-aarch64/musl-sysroot-info.txt"
 
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
@@ -81,9 +95,34 @@ jobs:
               ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || sudo ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || true
             done
           elif [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then
-            # (arm64-musl job removed pending a working cross toolchain;
-            # see M3-NOTES.md. Branch retained for when it returns.)
-            true
+            # clang + quic-musl sysroot (pulled above). The -static in
+            # the wrappers matters: FFmpeg's configure probes link
+            # dynamically by default, which fails against a musl
+            # sysroot (no libgcc_s.so.1 there). Native ARM runner,
+            # so binutils symlinks point at the host tools.
+            MUSL_SYSROOT="$HOME/musl-aarch64"
+            TBIN="$HOME/musl-toolchain/bin"
+            mkdir -p "$TBIN"
+            printf '#!/bin/sh\nexec clang --target=aarch64-linux-musl --sysroot=%s -static "$@"\n' "$MUSL_SYSROOT" > "$TBIN/aarch64-linux-musl-gcc"
+            printf '#!/bin/sh\nexec clang++ --target=aarch64-linux-musl --sysroot=%s -static "$@"\n' "$MUSL_SYSROOT" > "$TBIN/aarch64-linux-musl-g++"
+            chmod +x "$TBIN/aarch64-linux-musl-gcc" "$TBIN/aarch64-linux-musl-g++"
+            for tool in ar nm ranlib strip ld objdump objcopy; do
+              ln -sf "$(command -v $tool)" "$TBIN/aarch64-linux-musl-$tool"
+            done
+            L="$TBIN/aarch64-linux-musl-gcc"
+            C="$TBIN/aarch64-linux-musl-g++"
+            AR="$TBIN/aarch64-linux-musl-ar"
+            echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "CXX_${T_UP}=$C" >> "$GITHUB_ENV"
+            echo "CXX_${T_LO}=$C" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+            echo "SYSROOT=$MUSL_SYSROOT" >> "$GITHUB_ENV"
           else
             L=musl-gcc
             AR=ar
@@ -101,7 +140,8 @@ jobs:
             done
             echo "PATH=$HOME/.local/bin:$PATH" >> "$GITHUB_ENV"
           fi
-          LC=$(find /usr/lib -name 'libclang.so*' -type f 2>/dev/null | head -n 1)
+          LC=$(ldconfig -p 2>/dev/null | awk '/libclang(-[0-9]+)?\.so/{print $NF; exit}')
+          if [ -z "$LC" ]; then LC=$(find /usr/lib -name 'libclang*.so*' -type f 2>/dev/null | head -n 1); fi
           if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
           true
 
@@ -121,12 +161,11 @@ jobs:
         if: failure()
         run: find target -name config.log -print -exec tail -n 60 {} \; || true
 
-      - name: Smoke test (native / qemu for arm64-musl)
+      - name: Smoke test (native)
         if: matrix.target != 'aarch64-linux-android'
         run: |
           BIN="target/${{ matrix.target }}/release/wwebp-rs"
           RUN=""
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then RUN="qemu-aarch64"; fi
           file "$BIN"
           ffmpeg -hide_banner -loglevel error -y -f lavfi \
             -i testsrc2=size=640x360:rate=30:duration=3 \
