@@ -21,3 +21,9 @@ vendored = ["libav", "ffmpeg-next/build", "ffmpeg-next/build-pic", "ffmpeg-next/
 webpx = { version = "0.4", features = ["animation"] }
 rayon = "1"
 ffmpeg-next = { version = "9", optional = true, default-features = false }
+
+# Vendored ffmpeg-sys-next with a one-line build.rs fix: its android
+# llvm-{nm,strip} lookup joins ".." onto the clang *file* path, and
+# realpath() then fails ENOTDIR on Linux (see vendor/ffmpeg-sys-next).
+[patch.crates-io]
+ffmpeg-sys-next = { path = "vendor/ffmpeg-sys-next" }

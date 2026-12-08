@@ -46,12 +46,14 @@ jobs:
         with:
           ndk-version: r26
 
-      - name: Install musl.cc cross toolchain (arm64-musl)
+      - name: Install zig + cargo-zigbuild (arm64-musl)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: |
-          mkdir -p "$HOME/musl-cross"
-          curl -fsSL https://musl.cc/aarch64-linux-musl-cross.tgz | tar -xz -C "$HOME/musl-cross" --strip-components=1
-          "$HOME/musl-cross/bin/aarch64-linux-musl-gcc" --version | head -n1
+          mkdir -p "$HOME/zig"
+          curl -fsSL https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz | tar -xJ -C "$HOME/zig" --strip-components=1
+          export PATH="$HOME/zig:$PATH"
+          zig version
+          cargo install cargo-zigbuild
 
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
@@ -88,15 +90,8 @@ jobs:
               ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || sudo ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || true
             done
           elif [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then
-            L="$HOME/musl-cross/bin/aarch64-linux-musl-gcc"
-            AR="$HOME/musl-cross/bin/aarch64-linux-musl-ar"
-            echo "PATH=$HOME/musl-cross/bin:$PATH" >> "$GITHUB_ENV"
-            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
-            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
-            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
-            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
-            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
-            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+            # cargo-zigbuild sets CC/linker itself; nothing to export
+            true
           else
             L=musl-gcc
             AR=ar
@@ -123,8 +118,14 @@ jobs:
         run: cargo install cargo-ndk
 
       - name: Build (vendored, static)
-        if: matrix.target != 'aarch64-linux-android'
+        if: matrix.target != 'aarch64-linux-android' && matrix.target != 'aarch64-unknown-linux-musl'
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
+
+      - name: Build (vendored, static, arm64-musl via zigbuild)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          export PATH="$HOME/zig:$PATH"
+          cargo zigbuild --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
 
       - name: Build (vendored, static, android via cargo-ndk)
         if: matrix.target == 'aarch64-linux-android'
