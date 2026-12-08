@@ -24,9 +24,6 @@ jobs:
           - asset: wwebp-rs-linux-amd64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-          - asset: wwebp-rs-linux-arm64
-            runner: ubuntu-latest
-            target: aarch64-unknown-linux-musl
           - asset: wwebp-rs-android-arm64
             runner: ubuntu-latest
             target: aarch64-linux-android
@@ -45,15 +42,6 @@ jobs:
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26
-
-      - name: Install zig + cargo-zigbuild (arm64-musl)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: |
-          mkdir -p "$HOME/zig"
-          curl -fsSL https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz | tar -xJ -C "$HOME/zig" --strip-components=1
-          export PATH="$HOME/zig:$PATH"
-          zig version
-          cargo install cargo-zigbuild
 
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
@@ -90,7 +78,8 @@ jobs:
               ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || sudo ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || true
             done
           elif [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then
-            # cargo-zigbuild sets CC/linker itself; nothing to export
+            # (arm64-musl job removed pending a working cross toolchain;
+            # see M3-NOTES.md. Branch retained for when it returns.)
             true
           else
             L=musl-gcc
@@ -118,14 +107,8 @@ jobs:
         run: cargo install cargo-ndk
 
       - name: Build (vendored, static)
-        if: matrix.target != 'aarch64-linux-android' && matrix.target != 'aarch64-unknown-linux-musl'
+        if: matrix.target != 'aarch64-linux-android'
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
-
-      - name: Build (vendored, static, arm64-musl via zigbuild)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: |
-          export PATH="$HOME/zig:$PATH"
-          cargo zigbuild --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
 
       - name: Build (vendored, static, android via cargo-ndk)
         if: matrix.target == 'aarch64-linux-android'
