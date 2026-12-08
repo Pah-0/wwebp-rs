@@ -1676,10 +1676,10 @@ fn main() {
         // __tile1024i_str wraps a 1024-bit vector with 64-byte
         // alignment, which bindgen renders with conflicting
         // packed/align hints plus an overflowing layout
-        // assertion (E0587/E0080). FFmpeg never references
-        // them. (vendored patch)
-        .blocklist_type("__tile1024i_str")
-        .blocklist_type("_tile1024i")
+        // assertion (E0587/E0080). Opaque keeps the typedef
+        // alias resolving while emitting no layout code. FFmpeg
+        // never references them. (vendored patch)
+        .opaque_type("__tile1024i_str")
         .blocklist_function("_.*")
         // Blocklist functions with u128 in signature.
         // https://github.com/zmwangx/rust-ffmpeg-sys/issues/1
