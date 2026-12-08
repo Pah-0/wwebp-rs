@@ -299,3 +299,18 @@ libvpx-vp9 supports `yuva420p`):
   (M2 footnote; sticker paths always enforce); m3 integration's
   missing-binary case is skipped whenever the package binary is
   present (covered by neonize unit tests with a fake binary).
+
+### VP9-alpha fix shipped (v0.1.1)
+
+Both decode backends now detect alpha via the `alpha_mode`
+stream tag and preserve it: libav opens `libvpx-vp9`/`libvpx`
+by name when alpha is present; the pipe backend forces
+`-c:v libvpx-vp9`/`libvpx` for alpha streams. Vendored release
+builds compile no libvpx (ffmpeg-sys-next's `build-lib-vpx`
+only passes `--enable-libvpx`, needing a target libvpx), so
+there the binary exits non-zero on alpha WebM instead of
+silently encoding opaque — neonize's ffmpeg fallback (which
+forces libvpx) then handles it correctly. `probe` JSON gained
+`has_alpha`. Verified: local libav+pipe encodes keep a
+0.0-alpha band (was 255.0); vendored linux-arm64 binary
+rejects alpha WebM and encodes opaque WebM normally.
