@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BIN=${BIN:-./target/release/webp-rs}
+BIN=${BIN:-./target/release/wwebp-rs}
 if [ ! -x "$BIN" ]; then
   cargo build --release
 fi

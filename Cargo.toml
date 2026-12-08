@@ -1,12 +1,12 @@
 [package]
-name = "webp-rs"
+name = "wwebp-rs"
 version = "0.1.0"
 edition = "2021"
-description = "Parallel animated WebP encoding for neonize stickers (see PLAN.md)"
+description = "Parallel animated WebP encoding for WhatsApp stickers (see PLAN.md)"
 license = "Apache-2.0"
 
 [[bin]]
-name = "webp-rs"
+name = "wwebp-rs"
 path = "src/main.rs"
 
 # M0's RIFF/sew core is std-only; M1 adds webpx (libwebp segment

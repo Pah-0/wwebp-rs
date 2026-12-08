@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# M1 parity harness: webp-rs encode vs ffmpeg libwebp_anim references.
+# M1 parity harness: wwebp-rs encode vs ffmpeg libwebp_anim references.
 #
 # References:
 #   ref-plain  RGBA-first chain (format=rgba before pad, so the
@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BIN=${BIN:-./target/release/webp-rs}
+BIN=${BIN:-./target/release/wwebp-rs}
 [ -x "$BIN" ] || cargo build --release
 PY=${PYTHON:-python3}
 OUT=m1-out

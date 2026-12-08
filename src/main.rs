@@ -1,4 +1,4 @@
-//! webp-rs CLI (M0 spike commands).
+//! wwebp-rs CLI (M0 spike commands).
 //!
 //! - `info <file.webp>...`            dump RIFF/VP8X/ANIM/ANMF structure
 //! - `sew <out.webp> <seg.webp>...`   sew animated segments into one file
@@ -9,21 +9,21 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use webp_rs::decode;
-use webp_rs::encode::{encode_frames, EncodeOptions};
-use webp_rs::riff::*;
-use webp_rs::sew;
+use wwebp_rs::decode;
+use wwebp_rs::encode::{encode_frames, EncodeOptions};
+use wwebp_rs::riff::*;
+use wwebp_rs::sew;
 
 fn usage() -> ! {
     eprintln!(
         "usage:\n  \
-         webp-rs info <file.webp>...\n  \
-         webp-rs sew <out.webp> <seg.webp>...\n  \
-         webp-rs wrap-stills --fps <n> <out.webp> <still.webp>...\n  \
-         webp-rs probe --input <in> [--decode auto|libav|pipe]\n  \
-         webp-rs encode --input <in> --output <out.webp|-> [--fps 15] [--quality 75] \
+         wwebp-rs info <file.webp>...\n  \
+         wwebp-rs sew <out.webp> <seg.webp>...\n  \
+         wwebp-rs wrap-stills --fps <n> <out.webp> <still.webp>...\n  \
+         wwebp-rs probe --input <in> [--decode auto|libav|pipe]\n  \
+         wwebp-rs encode --input <in> --output <out.webp|-> [--fps 15] [--quality 75] \
          [--method 4] [--size 512] [--max-seconds 10] [--workers N] [--loop 0] [--max-bytes 512000] [--min-quality 30] [--enforce-not-broken|--enforce-full-duration] [--exif <bytes-file>] [--decode auto|libav|pipe]\n  \
-         webp-rs set-exif --input <in.webp> --exif-file <bytes> --output <out.webp]"
+         wwebp-rs set-exif --input <in.webp> --exif-file <bytes> --output <out.webp]"
     );
     std::process::exit(2);
 }
@@ -213,10 +213,10 @@ fn cmd_encode(args: &[String]) -> std::result::Result<(), String> {
                        q: u32,
                        at_fps: u32,
                        at_size: u32|
-     -> std::result::Result<Vec<u8>, webp_rs::encode::EncodeError> {
+     -> std::result::Result<Vec<u8>, wwebp_rs::encode::EncodeError> {
         let decoded = source
             .frames(at_fps, at_size)
-            .map_err(webp_rs::encode::EncodeError::Decode)?;
+            .map_err(wwebp_rs::encode::EncodeError::Decode)?;
         let opts = EncodeOptions { fps: at_fps, quality: q as f32, ..base_opts.clone() };
         encode_frames(&decoded.frames, decoded.width, decoded.height, &opts)
     };
@@ -227,9 +227,9 @@ fn cmd_encode(args: &[String]) -> std::result::Result<(), String> {
             eprintln!("  attempt q={q} fps={at_fps} size={at_size}: {} bytes", enc.len());
             Ok(enc)
         };
-        match webp_rs::encode::ladder_search(&mut attempt, quality, min_quality, budget, fps, size) {
+        match wwebp_rs::encode::ladder_search(&mut attempt, quality, min_quality, budget, fps, size) {
             Ok(enc) => enc,
-            Err(webp_rs::encode::EncodeError::NoFit) => {
+            Err(wwebp_rs::encode::EncodeError::NoFit) => {
                 eprintln!("ladder exhausted without fitting {budget} bytes; falling back to not-broken truncation");
                 let enc = encode_at(&mut source, quality, fps, size).map_err(|e| e.to_string())?;
                 sew::truncate_to_budget(&enc, budget).map_err(|e| e.to_string())?

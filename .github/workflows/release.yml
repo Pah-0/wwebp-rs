@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the static binaries neonize downloads as release assets
-# (see neonize/download.py: webp-rs-{os}-{arch} under tag
+# (see neonize/download.py: wwebp-rs-{os}-{arch} under tag
 # wwebp-rs-v<version>). Vendored FFmpeg (ffmpeg-sys-next `build`)
 # + vendored libwebp (webpx/libwebp-sys) — no external libraries
 # beyond the C toolchain, LGPL-clean FFmpeg configuration
@@ -21,13 +21,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - asset: webp-rs-linux-amd64
+          - asset: wwebp-rs-linux-amd64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-          - asset: webp-rs-linux-arm64
+          - asset: wwebp-rs-linux-arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-          - asset: webp-rs-android-arm64
+          - asset: wwebp-rs-android-arm64
             runner: ubuntu-latest
             target: aarch64-linux-android
 
@@ -65,31 +65,48 @@ jobs:
         run: |
           T_UP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
           T_LO=$(echo "${{ matrix.target }}" | tr 'A-Z-' 'a-z_')
-          if [ "${{ matrix.target }}" = "aarch64-linux-android" ]; then
-            PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-            L="$PRE/aarch64-linux-android24-clang"
-            AR="$PRE/llvm-ar"
-          else
+          if [ "${{ matrix.target }}" != "aarch64-linux-android" ]; then
             L=musl-gcc
             AR=ar
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
           fi
-          echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
-          echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
-          echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
-          echo "TARGET_CC=$L" >> "$GITHUB_ENV"
-          echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
           LC=$(find /usr/lib -name 'libclang.so*' -type f 2>/dev/null | head -n 1)
           if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
+          # FFmpeg configure derives binutils names from the musl-
+          # cross prefix (musl-ar, musl-nm, ...); provide them as
+          # symlinks to the native tools (same arch on native runners).
+          mkdir -p "$HOME/.local/bin"
+          for tool in ar nm ranlib strip ld objdump objcopy; do
+            ln -sf "$(command -v $tool)" "$HOME/.local/bin/musl-$tool"
+          done
+          echo "PATH=$HOME/.local/bin:$PATH" >> "$GITHUB_ENV"
+          # ffmpeg-sys-next android build needs the cargo-ndk sysroot var
+          if [ "${{ matrix.target }}" = "aarch64-linux-android" ]; then
+            echo "CARGO_NDK_SYSROOT_PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          fi
           true
 
+      - name: Install cargo-ndk (android)
+        if: matrix.target == 'aarch64-linux-android'
+        run: cargo install cargo-ndk
+
       - name: Build (vendored, static)
+        if: matrix.target != 'aarch64-linux-android'
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
+
+      - name: Build (vendored, static, android via cargo-ndk)
+        if: matrix.target == 'aarch64-linux-android'
+        run: cargo ndk -t arm64-v8a -P 26 build --release --locked --no-default-features --features libav,vendored
 
       - name: Smoke test (native)
         if: matrix.target != 'aarch64-linux-android'
         run: |
-          BIN="target/${{ matrix.target }}/release/webp-rs"
+          BIN="target/${{ matrix.target }}/release/wwebp-rs"
           file "$BIN"
           ffmpeg -hide_banner -loglevel error -y -f lavfi \
             -i testsrc2=size=640x360:rate=30:duration=3 \
@@ -104,7 +121,7 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get install -y qemu-user
-          BIN="target/${{ matrix.target }}/release/webp-rs"
+          BIN="target/${{ matrix.target }}/release/wwebp-rs"
           file "$BIN"
           ffmpeg -hide_banner -loglevel error -y -f lavfi \
             -i testsrc2=size=640x360:rate=30:duration=3 \
@@ -114,7 +131,7 @@ jobs:
 
       - name: Stage asset
         run: |
-          cp "target/${{ matrix.target }}/release/webp-rs" "${{ matrix.asset }}"
+          cp "target/${{ matrix.target }}/release/wwebp-rs" "${{ matrix.asset }}"
           chmod +x "${{ matrix.asset }}"
           ls -l "${{ matrix.asset }}"
 

@@ -10,4 +10,4 @@ publish = false
 [dependencies]
 zenwebp = "0.4"
 rayon = "1"
-webp-rs = { path = "../.." }
+wwebp-rs = { path = "../.." }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""M3 integration test: neonize cv_to_webp dispatch to webp-rs.
+"""M3 integration test: neonize cv_to_webp dispatch to wwebp-rs.
 
 Stub-loads neonize's utils modules by path (package __init__ pulls
 unavailable deps), puts a logging shim in front of the real
-webp-rs binary via NEONIZE_WEBP_RS_PATH, and asserts which path
+wwebp-rs binary via NEONIZE_WWEBP_RS_PATH, and asserts which path
 ran for each case. Run with neonize's venv python if available:
-  neonize/.venv/bin/python webp-rs/scripts/m3_integration_test.py
+  neonize/.venv/bin/python wwebp-rs/scripts/m3_integration_test.py
 """
 import asyncio
 import importlib.util
@@ -17,14 +17,14 @@ import sys
 import types
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent          # webp-rs/
+ROOT = Path(__file__).resolve().parent.parent          # wwebp-rs/
 NEONIZE = ROOT.parent / "neonize"
 PKG = NEONIZE / "neonize"
-REAL_BIN = ROOT / "target/release/webp-rs"
+REAL_BIN = ROOT / "target/release/wwebp-rs"
 TMP = Path(os.environ.get("TMPDIR", "/data/data/com.termux/files/usr/tmp/opencode")) / "m3-test"
 TMP.mkdir(parents=True, exist_ok=True)
 SHIM_LOG = TMP / "shim.log"
-SHIM = TMP / "webp-rs-shim"
+SHIM = TMP / "wwebp-rs-shim"
 
 EXIF = None  # filled below (replicated add_exif or real one)
 
@@ -69,8 +69,8 @@ def load_pkg():
 
 
 def reset_ensure(dl):
-    dl._webp_rs_tried = False
-    dl._webp_rs_cache = None
+    dl._wwebp_rs_tried = False
+    dl._wwebp_rs_cache = None
 
 
 def shim_calls():
@@ -115,14 +115,14 @@ def main():
     SHIM.write_text(f'#!/bin/sh\necho "$@" >> {SHIM_LOG}\nexec {REAL_BIN} "$@"\n')
     SHIM.chmod(0o755)
     dl, ff = load_pkg()
-    os.environ["NEONIZE_WEBP_RS_PATH"] = str(SHIM)
+    os.environ["NEONIZE_WWEBP_RS_PATH"] = str(SHIM)
     reset_ensure(dl)
 
     ladder10 = ROOT / "m2-out/ladder10.mp4"
     short4 = ROOT / "m1-out/inputs/testsrc.mp4"
     assert ladder10.exists() and short4.exists(), "run m1/m2 harnesses first (inputs missing)"
 
-    # 1. sync full-duration ladder + exif via webp-rs
+    # 1. sync full-duration ladder + exif via wwebp-rs
     clear_shim()
     inst = ff.FFmpeg(str(ladder10))
     out = inst.cv_to_webp(animated_gif=True, enforce_full_duration=True, exif=EXIF)
@@ -170,21 +170,21 @@ def main():
     check("async: exif round-trip", webpmux_get_exif(out) == EXIF)
 
     # 6. missing binary -> download attempt fails -> ffmpeg fallback
-    pkg_files = list(PKG.glob("webp-rs-*"))
+    pkg_files = list(PKG.glob("wwebp-rs-*"))
     if pkg_files:
         print(f"SKIP missing-binary case (package binary present: {pkg_files})")
     else:
         reset_ensure(dl)
-        os.environ.pop("NEONIZE_WEBP_RS_PATH", None)
+        os.environ.pop("NEONIZE_WWEBP_RS_PATH", None)
         try:
             out = ff.FFmpeg(str(short4)).cv_to_webp(
                 animated_gif=True, enforce_not_broken=True)
             check("missing binary: fallback valid webp", out[:4] == b"RIFF", f"{len(out)} bytes")
         finally:
-            os.environ["NEONIZE_WEBP_RS_PATH"] = str(SHIM)
+            os.environ["NEONIZE_WWEBP_RS_PATH"] = str(SHIM)
             reset_ensure(dl)
 
-    # 7. ffprobe avoidance: webp-rs probe instead of extract_info
+    # 7. ffprobe avoidance: wwebp-rs probe instead of extract_info
     import shutil as _shutil
     real_ffprobe = _shutil.which("ffprobe")
     ffbin = TMP / "bin"
@@ -201,7 +201,7 @@ def main():
         out = ff.FFmpeg(str(short4)).cv_to_webp(
             animated_gif=True, enforce_not_broken=True, exif=EXIF)
         check("probe path: ffprobe NOT called", fflog.read_text() == "")
-        check("probe path: webp-rs probe+encode called",
+        check("probe path: wwebp-rs probe+encode called",
               "probe --input" in shim_calls() and "encode" in shim_calls())
         check("probe path: valid output", out[:4] == b"RIFF" and len(out) <= 512000)
         fflog.write_text("")
@@ -252,7 +252,7 @@ def main():
         out, saved = sticker.convert_to_sticker(
             data, name="pack", packname="pub",
             enforce_not_broken=True, animated_gif=True, enforce_full_duration=True)
-        check("sticker: saved_exif True (webp-rs embedded)", saved is True)
+        check("sticker: saved_exif True (wwebp-rs embedded)", saved is True)
         check("sticker: shim called", "encode" in shim_calls())
         check("sticker: exif equals add_exif(pack/pub)",
               webpmux_get_exif(out) == sticker.add_exif("pack", "pub"))

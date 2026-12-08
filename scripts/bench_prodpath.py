@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Head-to-head timing: webp-rs path vs ffmpeg path through neonize's
+"""Head-to-head timing: wwebp-rs path vs ffmpeg path through neonize's
 own cv_to_webp, production bot defaults (animated_gif=True).
 
 Usage: bench_prodpath.py <ours|oracle> <input.mp4> <mode> <out.webp>
@@ -34,8 +34,8 @@ for stub in ("httpx", "requests", "tqdm"):
         sys.modules[stub] = types.ModuleType(stub)
 if engine == "oracle":
     dl = types.ModuleType("neonize.download")
-    dl.ensure_webp_rs = lambda: None
-    dl.download_webp_rs = lambda: None
+    dl.ensure_wwebp_rs = lambda: None
+    dl.download_wwebp_rs = lambda: None
     sys.modules["neonize.download"] = dl
 
 

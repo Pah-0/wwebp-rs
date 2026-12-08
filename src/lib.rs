@@ -1,4 +1,4 @@
-//! webp-rs: parallel animated WebP encoding for neonize stickers.
+//! wwebp-rs: parallel animated WebP encoding for neonize stickers.
 //!
 //! M0: RIFF parsing, segment sewing, still wrapping.
 //! M1: parallel segment encoder (`encode`, via webpx/libwebp), and

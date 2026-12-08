@@ -20,7 +20,7 @@ fn encode_anim(frames: &[&[u8]], w: u32, h: u32, fps: u32, minimize: bool) -> Ve
     encode_anim_cfg(frames, w, h, fps, minimize, None)
 }
 fn encode_anim_cfg(frames: &[&[u8]], w: u32, h: u32, fps: u32, minimize: bool, preset: Option<Preset>) -> Vec<u8> {
-    let durs = webp_rs::sew::distribute_durations(frames.len(), fps);
+    let durs = wwebp_rs::sew::distribute_durations(frames.len(), fps);
     let stamps = cumul(&durs);
     let cfg = AnimationConfig { minimize_size: minimize, ..AnimationConfig::default() };
     let mut anim = AnimationEncoder::new(w, h, cfg).expect("AnimationEncoder::new");
@@ -49,7 +49,7 @@ fn main() {
     assert!(raw.len() % stride == 0, "raw size not multiple of frame");
     let frames: Vec<&[u8]> = raw.chunks(stride).collect();
     println!("{} frames {}x{} @{}fps", frames.len(), w, h, fps);
-    let durs = webp_rs::sew::distribute_durations(frames.len(), fps);
+    let durs = wwebp_rs::sew::distribute_durations(frames.len(), fps);
 
     let mut report = |name: &str, bytes: Vec<u8>, t: Instant| {
         std::fs::write(format!("{prefix}-{name}.webp"), &bytes).unwrap();
@@ -73,7 +73,7 @@ fn main() {
         .map(|f| EncodeRequest::lossy(&config, f, PixelLayout::Rgba8, w, h).encode().expect("lossy still"))
         .collect();
     let refs: Vec<&[u8]> = stills.iter().map(|s| s.as_slice()).collect();
-    let wrapped = webp_rs::sew::wrap_stills(&refs, &durs).expect("wrap_stills");
+    let wrapped = wwebp_rs::sew::wrap_stills(&refs, &durs).expect("wrap_stills");
     report("stills-par", wrapped, t);
 
     // 3. Parallel 15-frame AnimationEncoder segments -> our sew.
@@ -85,6 +85,6 @@ fn main() {
         .map(|chunk| encode_anim(chunk, w, h, fps, true))
         .collect();
     let segrefs: Vec<&[u8]> = segs.iter().map(|s| s.as_slice()).collect();
-    let sewn = webp_rs::sew::sew_segments(&segrefs).expect("sew_segments");
+    let sewn = wwebp_rs::sew::sew_segments(&segrefs).expect("sew_segments");
     report("segs4-par", sewn, t);
 }

@@ -6,7 +6,7 @@ use std::time::Instant;
 use webpx::{AnimationEncoder, Preset};
 
 fn encode_anim(frames: &[&[u8]], w: u32, h: u32, fps: u32) -> Vec<u8> {
-    let durs = webp_rs::sew::distribute_durations(frames.len(), fps);
+    let durs = wwebp_rs::sew::distribute_durations(frames.len(), fps);
     let mut ts: i32 = 0;
     let mut enc = AnimationEncoder::new(w, h).expect("AnimationEncoder::new");
     enc.set_quality(75.0);
@@ -49,6 +49,6 @@ fn main() {
         .map(|chunk| encode_anim(chunk, w, h, fps))
         .collect();
     let segrefs: Vec<&[u8]> = segs.iter().map(|s| s.as_slice()).collect();
-    let sewn = webp_rs::sew::sew_segments(&segrefs).expect("sew_segments");
+    let sewn = wwebp_rs::sew::sew_segments(&segrefs).expect("sew_segments");
     report("segs4-par", sewn, t);
 }

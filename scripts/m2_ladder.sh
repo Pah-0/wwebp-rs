@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # M2 harness: size-control ladder parity.
-#   ours:   webp-rs encode {single,not-broken,full-duration} on a 10s
+#   ours:   wwebp-rs encode {single,not-broken,full-duration} on a 10s
 #           clip that exceeds the 512,000-byte budget at q75/15fps.
 #   oracle: neonize's own FFmpeg.cv_to_webp (scripts/neonize_oracle.py)
 #           in the same modes -- selection-level comparison.
@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BIN=${BIN:-./target/release/webp-rs}
+BIN=${BIN:-./target/release/wwebp-rs}
 [ -x "$BIN" ] || cargo build --release
 PY=${PYTHON:-python3}
 OUT=m2-out

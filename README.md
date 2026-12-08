@@ -1,9 +1,9 @@
-# webp-rs
+# wwebp-rs
 
 Parallel animated WebP encoding for WhatsApp stickers, in Rust.
 
 Sticker conversion spends nearly all its time in ffmpeg's
-single-threaded `libwebp_anim` encode. webp-rs splits one animation
+single-threaded `libwebp_anim` encode. wwebp-rs splits one animation
 into timeline chunks, encodes them concurrently (one libwebp
 `WebPAnimEncoder` per chunk, via the `webpx` crate), and sews the
 chunks back into a single animated WebP by copying `ANMF` frame
@@ -23,7 +23,7 @@ parity and timing records, `PLAN.md` for the design, and
 
 ```sh
 # Animated sticker, size-capped (bot defaults):
-webp-rs encode --input in.mp4 --output out.webp \
+wwebp-rs encode --input in.mp4 --output out.webp \
   --enforce-full-duration --max-bytes 512000 --quality 75 --exif exif.bin
 
 # Modes mirroring neonize's cv_to_webp: single (default),
@@ -32,14 +32,14 @@ webp-rs encode --input in.mp4 --output out.webp \
 # --exif <file> embeds raw EXIF bytes losslessly, reserving their
 # record size from --max-bytes.
 
-webp-rs probe --input in.mp4        # {"duration":10,"codec":"h264",...}
-webp-rs set-exif --input in.webp --exif-file exif.bin --output out.webp
-webp-rs encode --input in.mp4 --decode pipe --output out.webp  # fallback decode
+wwebp-rs probe --input in.mp4        # {"duration":10,"codec":"h264",...}
+wwebp-rs set-exif --input in.webp --exif-file exif.bin --output out.webp
+wwebp-rs encode --input in.mp4 --decode pipe --output out.webp  # fallback decode
 ```
 
-Library API: `webp_rs::decode` (Decoder/probe), `webp_rs::encode`
-(`encode_frames`, `ladder_search`), `webp_rs::sew` (segment sewing,
-EXIF embedding, budget truncation), `webp_rs::riff` (RIFF parsing).
+Library API: `wwebp_rs::decode` (Decoder/probe), `wwebp_rs::encode`
+(`encode_frames`, `ladder_search`), `wwebp_rs::sew` (segment sewing,
+EXIF embedding, budget truncation), `wwebp_rs::riff` (RIFF parsing).
 
 ## Building
 
