@@ -224,7 +224,8 @@ fn apple_version_min_cflag(target_os: &str, is_sim: bool) -> Option<&'static str
 fn get_ffmpeg_target_os() -> String {
     let cargo_target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     match cargo_target_os.as_str() {
-        "ios" | "tvos" => "darwin".to_string(),
+        // FFmpeg calls macOS "darwin", Rust calls it "macos".
+        "ios" | "tvos" | "macos" => "darwin".to_string(),
         // FFmpeg's configure rejects target-os "windows"; it wants
         // "mingw32" for gnu/gnullvm and "win32" for msvc.
         "windows" => {
@@ -537,9 +538,14 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
     // make it static
     configure.arg("--enable-static");
     configure.arg("--disable-shared");
-    // windows includes threading in the standard library
-    #[cfg(not(target_env = "msvc"))]
-    {
+    // Windows targets use w32threads detection; passing
+    // --enable-pthreads there makes FFmpeg's configure die with
+    // "pthreads requested but not found" whenever w32threads
+    // probing succeeds (pthreads then never gets enabled).
+    // The old cfg!(target_env = "msvc") tested the *host*, so it
+    // leaked --enable-pthreads into Windows cross builds.
+    // (vendored patch)
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         configure.arg("--enable-pthreads");
     }
 

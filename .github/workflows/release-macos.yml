@@ -64,7 +64,8 @@ jobs:
           printf '#!/bin/sh\nexec clang++ --target=%s "$@"\n' "${{ matrix.clang_triple }}" > "$TBIN/${{ matrix.target }}-g++"
           chmod +x "$TBIN/${{ matrix.target }}-gcc" "$TBIN/${{ matrix.target }}-g++"
           for tool in ar nm ranlib strip objdump objcopy; do
-            ln -sf "$(command -v $tool)" "$TBIN/${{ matrix.target }}-$tool"
+            printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v $tool)" > "$TBIN/${{ matrix.target }}-$tool"
+            chmod +x "$TBIN/${{ matrix.target }}-$tool"
           done
           L="$TBIN/${{ matrix.target }}-gcc"
           C="$TBIN/${{ matrix.target }}-g++"

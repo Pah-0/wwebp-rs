@@ -9,9 +9,10 @@ name: Release (Linux)
 # ffmpeg there, as with any missing asset.
 #
 # Toolchains: apt musl-gcc (amd64), clang + quic-musl sysroot
-# from Pah-0/binary-builder (arm64, native ARM runner),
-# cross-GCC + quic-musl sysroot (386/riscv64). Exotic targets
-# build with +crt-static (their prebuilt std defaults dynamic).
+# from Pah-0/binary-builder (arm64, native ARM runner; 386/
+# riscv64 cross on x86_64 with the cross-GCC libdir supplying
+# crtbegin/libgcc to clang+LLD). Exotic targets build with
+# +crt-static (their prebuilt std defaults dynamic).
 
 permissions:
   contents: write
@@ -46,7 +47,7 @@ jobs:
             cc_prefix: i686-linux-musl
             clang_triple: i686-linux-musl
             cross_gcc: i686-linux-gnu
-            apt_extra: gcc-i686-linux-gnu
+            apt_extra: gcc-i686-linux-gnu lld
           - asset: wwebp-rs-linux-riscv64
             runner: ubuntu-latest
             target: riscv64gc-unknown-linux-musl
@@ -54,7 +55,7 @@ jobs:
             cc_prefix: riscv64-linux-musl
             clang_triple: riscv64-linux-musl
             cross_gcc: riscv64-linux-gnu
-            apt_extra: gcc-riscv64-linux-gnu
+            apt_extra: gcc-riscv64-linux-gnu lld
 
     steps:
       - uses: actions/checkout@v4
@@ -131,12 +132,20 @@ jobs:
             MUSL_SYSROOT="$HOME/musl-${{ matrix.musl_arch }}"
             TBIN="$HOME/musl-toolchain/bin"
             mkdir -p "$TBIN"
-            printf '#!/bin/sh\nexec %s-gcc --sysroot=%s -static "$@"\n' "${{ matrix.cross_gcc }}" "$MUSL_SYSROOT" > "$TBIN/${{ matrix.cc_prefix }}-gcc"
-            printf '#!/bin/sh\nexec %s-g++ --sysroot=%s -static "$@"\n' "${{ matrix.cross_gcc }}" "$MUSL_SYSROOT" > "$TBIN/${{ matrix.cc_prefix }}-g++"
+            # clang + musl sysroot (search order puts musl libc
+            # first; cross-GCC as driver pulled glibc libm.a).
+            # -B/-L the cross-GCC libdir only supplies crtbegin
+            # and libgcc; LLD links the foreign objects.
+            GCCLIB=$(dirname "$(find "/usr/lib/gcc/${{ matrix.cross_gcc }}" "/usr/lib/gcc-cross/${{ matrix.cross_gcc }}" -name libgcc.a 2>/dev/null | head -n 1)")
+            EXTRA=""
+            if [ "$GCCLIB" != "." ] && [ -d "$GCCLIB" ]; then EXTRA="-B$GCCLIB -L$GCCLIB"; fi
+            printf '#!/bin/sh\nexec clang --target=%s --sysroot=%s -fuse-ld=lld %s -static "$@"\n' "${{ matrix.clang_triple }}" "$MUSL_SYSROOT" "$EXTRA" > "$TBIN/${{ matrix.cc_prefix }}-gcc"
+            printf '#!/bin/sh\nexec clang++ --target=%s --sysroot=%s -fuse-ld=lld %s -static "$@"\n' "${{ matrix.clang_triple }}" "$MUSL_SYSROOT" "$EXTRA" > "$TBIN/${{ matrix.cc_prefix }}-g++"
             chmod +x "$TBIN/${{ matrix.cc_prefix }}-gcc" "$TBIN/${{ matrix.cc_prefix }}-g++"
-            for tool in ar nm ranlib strip ld objdump objcopy; do
+            for tool in ar nm ranlib strip objdump objcopy; do
               ln -sf "$(command -v ${{ matrix.cross_gcc }}-$tool)" "$TBIN/${{ matrix.cc_prefix }}-$tool"
             done
+            ln -sf "$(command -v ld.lld || command -v ld.lld-18 || command -v ld.lld-17)" "$TBIN/ld.lld"
             L="$TBIN/${{ matrix.cc_prefix }}-gcc"
             C="$TBIN/${{ matrix.cc_prefix }}-g++"
             echo "PATH=$TBIN:$PATH" >> "$GITHUB_ENV"
