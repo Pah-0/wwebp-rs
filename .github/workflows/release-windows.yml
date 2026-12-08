@@ -20,7 +20,7 @@ on:
 jobs:
   build:
     name: ${{ matrix.asset }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
       fail-fast: false
@@ -31,6 +31,7 @@ jobs:
             family: windows-gnu
             mingw_prefix: x86_64-w64-mingw32
             clang_triple: x86_64-pc-windows-gnu
+            bindgen_march: "-march=x86-64"
             apt_extra: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
           - asset: wwebp-rs-windows-386.exe
             target: i686-pc-windows-gnu
@@ -92,7 +93,7 @@ jobs:
             echo "TARGET_CXX=$C" >> "$GITHUB_ENV"
             echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
             echo "SYSROOT=/usr/${{ matrix.mingw_prefix }}" >> "$GITHUB_ENV"
-            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=${{ matrix.clang_triple }} --sysroot=/usr/${{ matrix.mingw_prefix }}" >> "$GITHUB_ENV"
+            echo "BINDGEN_EXTRA_CLANG_ARGS=--target=${{ matrix.clang_triple }} --sysroot=/usr/${{ matrix.mingw_prefix }} ${{ matrix.bindgen_march }}" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_${T_UP}_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static-libgcc -C link-arg=-static-libstdc++" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_${T_LO}_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static-libgcc -C link-arg=-static-libstdc++" >> "$GITHUB_ENV"
           else
