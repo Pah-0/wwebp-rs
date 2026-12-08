@@ -79,8 +79,9 @@ jobs:
           echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
           echo "TARGET_CC=$L" >> "$GITHUB_ENV"
           echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
-          LC=$(find /usr/lib -name 'libclang.so' -type f 2>/dev/null | head -n 1)
-          [ -n "$LC" ] && echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"
+          LC=$(find /usr/lib -name 'libclang.so*' -type f 2>/dev/null | head -n 1)
+          if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
+          true
 
       - name: Build (vendored, static)
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
