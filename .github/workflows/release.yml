@@ -88,12 +88,24 @@ jobs:
           # ffmpeg-sys-next android build needs the cargo-ndk sysroot var
           if [ "${{ matrix.target }}" = "aarch64-linux-android" ]; then
             echo "CARGO_NDK_SYSROOT_PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+            # ffmpeg-sys-next looks for llvm-{nm,strip} beside the NDK
+            # prebuilt dir (join("..") bug): symlink them there.
+            PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+            for tool in nm strip; do sudo ln -sf "$PRE/bin/llvm-$tool" "$PRE/llvm-$tool" || true; done
           fi
           true
 
       - name: Install cargo-ndk (android)
         if: matrix.target == 'aarch64-linux-android'
         run: cargo install cargo-ndk
+
+      - name: Toolchain sanity (musl atomics)
+        if: matrix.target != 'aarch64-linux-android'
+        run: |
+          musl-gcc --version
+          printf '#include <stdatomic.h>\nint main(void){_Atomic int x=0; return atomic_fetch_add(&x,1);}\n' > /tmp/atomics.c
+          musl-gcc /tmp/atomics.c -o /tmp/atomics && /tmp/atomics; echo "atomics run rc=$?"
+          musl-gcc /tmp/atomics.c -latomic -o /tmp/atomics2 && echo "link -latomic ok" || echo "link -latomic FAILED"
 
       - name: Build (vendored, static)
         if: matrix.target != 'aarch64-linux-android'
@@ -102,6 +114,10 @@ jobs:
       - name: Build (vendored, static, android via cargo-ndk)
         if: matrix.target == 'aarch64-linux-android'
         run: cargo ndk -t arm64-v8a -P 26 build --release --locked --no-default-features --features libav,vendored
+
+      - name: Dump FFmpeg config.log on failure
+        if: failure()
+        run: find target -name config.log -print -exec tail -n 60 {} \; || true
 
       - name: Smoke test (native)
         if: matrix.target != 'aarch64-linux-android'
@@ -132,6 +148,7 @@ jobs:
       - name: Stage asset
         run: |
           cp "target/${{ matrix.target }}/release/wwebp-rs" "${{ matrix.asset }}"
+          strip "${{ matrix.asset }}" || true
           chmod +x "${{ matrix.asset }}"
           ls -l "${{ matrix.asset }}"
 
