@@ -654,6 +654,22 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
     enable!(configure, "BUILD_LIB_VO_AMRWBENC", "libvo-amrwbenc");
     enable!(configure, "BUILD_LIB_VORBIS", "libvorbis");
     enable!(configure, "BUILD_LIB_VPX", "libvpx");
+
+    // Vendored patch: cross-built libvpx prefix. CI builds libvpx
+    // per target (scripts/build-libvpx.sh) and exports
+    // LIBVPX_PREFIX; --enable-libvpx comes from the cargo feature.
+    // The -I/-L flags make FFmpeg's check_lib fallback find the
+    // target libvpx even when pkg-config is unavailable.
+    if let Ok(prefix) = env::var("LIBVPX_PREFIX") {
+        configure.arg(format!("--extra-cflags=-I{prefix}/include"));
+        configure.arg(format!("--extra-ldflags=-L{prefix}/lib"));
+        // libvpx is built decoder-only (scripts/build-libvpx.sh:
+        // encoders pull in C++ RTC that cross toolchains like
+        // musl-sysroot clang cannot build, and this binary never
+        // encodes VP8/VP9 anyway). Keep FFmpeg from probing the
+        // encoder symbols.
+        configure.arg("--disable-encoders");
+    }
     enable!(configure, "BUILD_LIB_WAVPACK", "libwavpack");
     enable!(configure, "BUILD_LIB_WEBP", "libwebp");
     enable!(configure, "BUILD_LIB_X264", "libx264");
@@ -1114,6 +1130,7 @@ fn link_to_libraries(statik: bool, target_os: &str) {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    println!("cargo:rerun-if-env-changed=LIBVPX_PREFIX");
 
     let statik = env::var("CARGO_FEATURE_STATIC").is_ok();
     let ffmpeg_major_version: u32 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
@@ -1126,6 +1143,12 @@ fn main() {
             search().join("lib").to_string_lossy()
         );
         link_to_libraries(statik, &target_os);
+        // Vendored patch: libvpx link path (see LIBVPX_PREFIX in
+        // build()). EXTRALIBS parsing below usually covers this,
+        // but emit it directly so the final link always finds it.
+        if let Ok(prefix) = env::var("LIBVPX_PREFIX") {
+            println!("cargo:rustc-link-search=native={prefix}/lib");
+        }
         if fs::metadata(search().join("lib").join("libavutil.a")).is_err() {
             fs::create_dir_all(output()).expect("failed to create build directory");
             fetch().unwrap();
