@@ -7,6 +7,9 @@ name: Release
 # beyond the C toolchain, LGPL-clean FFmpeg configuration
 # (no GPL/nonfree/external-lib features enabled).
 
+permissions:
+  contents: write
+
 on:
   push:
     tags: ["wwebp-rs-v*"]
