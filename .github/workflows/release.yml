@@ -25,7 +25,7 @@ jobs:
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
           - asset: wwebp-rs-linux-arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-latest
             target: aarch64-unknown-linux-musl
           - asset: wwebp-rs-android-arm64
             runner: ubuntu-latest
@@ -37,13 +37,21 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools nasm clang libclang-dev ffmpeg
+          sudo apt-get install -y musl-tools nasm clang libclang-dev ffmpeg qemu-user
 
       - name: Install Android NDK
         if: matrix.target == 'aarch64-linux-android'
+        id: ndk
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26
+
+      - name: Install musl.cc cross toolchain (arm64-musl)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          mkdir -p "$HOME/musl-cross"
+          curl -fsSL https://musl.cc/aarch64-linux-musl-cross.tgz | tar -xz -C "$HOME/musl-cross" --strip-components=1
+          "$HOME/musl-cross/bin/aarch64-linux-musl-gcc" --version | head -n1
 
       - name: Install Rust target
         uses: dtolnay/rust-toolchain@stable
@@ -65,7 +73,31 @@ jobs:
         run: |
           T_UP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
           T_LO=$(echo "${{ matrix.target }}" | tr 'A-Z-' 'a-z_')
-          if [ "${{ matrix.target }}" != "aarch64-linux-android" ]; then
+          if [ "${{ matrix.target }}" = "aarch64-linux-android" ]; then
+            # Force cargo-ndk onto the setup-ndk NDK (not the runner's
+            # preinstalled SDK copy) and work around ffmpeg-sys-next's
+            # llvm-{nm,strip} lookup next to the prebuilt dir.
+            NDK="${{ steps.ndk.outputs.ndk-path }}"
+            echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+            echo "CARGO_NDK_SYSROOT_PATH=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+            for ROOT in "$NDK" /usr/local/lib/android/sdk/ndk/*; do
+              PRE="$ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+              [ -d "$PRE/bin" ] || continue
+              ls -l "$PRE/bin/llvm-nm" "$PRE/bin/llvm-strip" || true
+              ln -sf "$PRE/bin/llvm-nm" "$PRE/llvm-nm" || sudo ln -sf "$PRE/bin/llvm-nm" "$PRE/llvm-nm" || true
+              ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || sudo ln -sf "$PRE/bin/llvm-strip" "$PRE/llvm-strip" || true
+            done
+          elif [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then
+            L="$HOME/musl-cross/bin/aarch64-linux-musl-gcc"
+            AR="$HOME/musl-cross/bin/aarch64-linux-musl-ar"
+            echo "PATH=$HOME/musl-cross/bin:$PATH" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_${T_LO}_LINKER=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
+            echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+          else
             L=musl-gcc
             AR=ar
             echo "CARGO_TARGET_${T_UP}_LINKER=$L" >> "$GITHUB_ENV"
@@ -74,38 +106,21 @@ jobs:
             echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
             echo "TARGET_CC=$L" >> "$GITHUB_ENV"
             echo "TARGET_AR=$AR" >> "$GITHUB_ENV"
+            # FFmpeg configure derives binutils names from the musl-
+            # cross prefix (musl-ar, musl-nm, ...); provide symlinks.
+            mkdir -p "$HOME/.local/bin"
+            for tool in ar nm ranlib strip ld objdump objcopy g++; do
+              ln -sf "$(command -v $tool)" "$HOME/.local/bin/musl-$tool"
+            done
+            echo "PATH=$HOME/.local/bin:$PATH" >> "$GITHUB_ENV"
           fi
           LC=$(find /usr/lib -name 'libclang.so*' -type f 2>/dev/null | head -n 1)
           if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
-          # FFmpeg configure derives binutils names from the musl-
-          # cross prefix (musl-ar, musl-nm, ...); provide them as
-          # symlinks to the native tools (same arch on native runners).
-          mkdir -p "$HOME/.local/bin"
-          for tool in ar nm ranlib strip ld objdump objcopy; do
-            ln -sf "$(command -v $tool)" "$HOME/.local/bin/musl-$tool"
-          done
-          echo "PATH=$HOME/.local/bin:$PATH" >> "$GITHUB_ENV"
-          # ffmpeg-sys-next android build needs the cargo-ndk sysroot var
-          if [ "${{ matrix.target }}" = "aarch64-linux-android" ]; then
-            echo "CARGO_NDK_SYSROOT_PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
-            # ffmpeg-sys-next looks for llvm-{nm,strip} beside the NDK
-            # prebuilt dir (join("..") bug): symlink them there.
-            PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-            for tool in nm strip; do sudo ln -sf "$PRE/bin/llvm-$tool" "$PRE/llvm-$tool" || true; done
-          fi
           true
 
       - name: Install cargo-ndk (android)
         if: matrix.target == 'aarch64-linux-android'
         run: cargo install cargo-ndk
-
-      - name: Toolchain sanity (musl atomics)
-        if: matrix.target != 'aarch64-linux-android'
-        run: |
-          musl-gcc --version
-          printf '#include <stdatomic.h>\nint main(void){_Atomic int x=0; return atomic_fetch_add(&x,1);}\n' > /tmp/atomics.c
-          musl-gcc /tmp/atomics.c -o /tmp/atomics && /tmp/atomics; echo "atomics run rc=$?"
-          musl-gcc /tmp/atomics.c -latomic -o /tmp/atomics2 && echo "link -latomic ok" || echo "link -latomic FAILED"
 
       - name: Build (vendored, static)
         if: matrix.target != 'aarch64-linux-android'
@@ -119,24 +134,25 @@ jobs:
         if: failure()
         run: find target -name config.log -print -exec tail -n 60 {} \; || true
 
-      - name: Smoke test (native)
+      - name: Smoke test (native / qemu for arm64-musl)
         if: matrix.target != 'aarch64-linux-android'
         run: |
           BIN="target/${{ matrix.target }}/release/wwebp-rs"
+          RUN=""
+          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-musl" ]; then RUN="qemu-aarch64"; fi
           file "$BIN"
           ffmpeg -hide_banner -loglevel error -y -f lavfi \
             -i testsrc2=size=640x360:rate=30:duration=3 \
             -c:v libx264 -pix_fmt yuv420p -crf 18 /tmp/clip.mp4
-          "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
-          "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
-          "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
+          $RUN "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
+          $RUN "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
+          $RUN "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
           echo "smoke ok"
 
       - name: Smoke test (android via qemu, best effort)
         if: matrix.target == 'aarch64-linux-android'
         continue-on-error: true
         run: |
-          sudo apt-get install -y qemu-user
           BIN="target/${{ matrix.target }}/release/wwebp-rs"
           file "$BIN"
           ffmpeg -hide_banner -loglevel error -y -f lavfi \
