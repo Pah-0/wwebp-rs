@@ -28,6 +28,10 @@ case "$LIBVPX_PREFIX" in
 esac
 export CC="${CC:-cc}"
 export CXX="${CXX:-c++}"
+# libvpx's configure link-tests with ${LD} (default: host gcc),
+# which fails for any cross target. Default it to the compiler
+# driver so the test links with the target toolchain.
+export LD="${LD:-$CC}"
 CACHE="${LIBVPX_CACHE:-$HOME/.cache/libvpx-$VERSION}"
 SRC="$CACHE/src-$VERSION"
 TGZ="$CACHE/libvpx-$VERSION.tar.gz"
