@@ -59,8 +59,11 @@ cargo test
 - M0 sewing spike, M1 CLI parity, M2 size-control ladder: done
   (verified against neonize's own `cv_to_webp`).
 - M3 neonize integration: done in the neonize repo (binary asset
-  download + dispatch with ffmpeg fallback); live bot acceptance
-  and release-asset publishing in progress.
+  download + dispatch with ffmpeg fallback); release assets
+  published (v0.1.0, see below). Live bot acceptance and
+  production-box timing still pending — see the M4 backlog in
+  `M3-NOTES.md` (including the VP9-alpha decode bug found
+  2026-12-08).
 - M4: reproducible release builds via GitHub Actions
   (per-OS workflows `release-linux.yml`, `release-macos.yml`,
   `release-windows.yml`, `release-android.yml`; vendored

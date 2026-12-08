@@ -218,3 +218,84 @@ Toolchain notes (all bit us once; recorded so they don't again):
 - Android: cargo-ndk, NDK r26/API 26, explicit bindgen
   `--target` per ABI (32-bit layout assertions). Smoke is
   ELF-only: qemu-user cannot run Android binaries.
+
+## M4 backlog — notes audit + VP9-alpha finding (2026-12-08)
+
+Full re-read of PLAN/M0–M3/CODEC-EVAL/README against the shipped
+code. Historical sections above are superseded where they describe
+pre-rename names, the `animated_gif`-only dispatch gate, or the
+712,000 B webpmux-era caps; the live status is:
+
+### Priority bug: VP9-WebM alpha is lost in decode
+
+Found by testing on the oracle VPS (aarch64,
+4 cores, Ubuntu ffmpeg 6.1 — unlike the Termux build, its
+libvpx-vp9 supports `yuva420p`):
+
+- Generated `alpha.webm` (libvpx-vp9 lossless, moving alpha band
+  via `geq`, 640×360/3 s). Native vp9 decode drops the alpha
+  plane entirely; `-c:v libvpx-vp9` preserves it (whole-frame
+  alpha YAVG 58.9 on the source).
+- Release binary (vendored FFmpeg): prints `Ignoring unsupported
+  WebM alpha channel side data; use the libvpx-vp9 decoder` and
+  encodes opaque. Left-region alpha at frame 20: **255.0 (ours)
+  vs 0.0 (ffmpeg+libvpx oracle)**; 304,580 B vs 92 KB. Neonize
+  end-to-end (`NEONIZE_WWEBP_RS_PATH` → linux-arm64 asset, plain
+  `cv_to_webp`) reproduces byte-identical output — production
+  path included.
+- Root cause: `src/decode.rs` picks the native vp9 decoder by
+  codec id in both backends (libav `find(params.id())` /
+  `Context::decoder()`; pipe backend runs ffmpeg CLI without
+  `-c:v libvpx-vp9`), and the vendored release binaries have **no
+  libvpx-vp9 decoder compiled in** (`strings` exact-name count 0;
+  `BUILD_LIB_VPX` is gated in `vendor/ffmpeg-sys-next/build.rs`
+  and not enabled by the release workflows' `libav,vendored`
+  features).
+- Fix options: (a) enable libvpx in all vendored builds +
+  prefer the `libvpx-vp9` decoder by name for VP9 in both
+  backends; (b) interim neonize guard — keep `is_webm` inputs on
+  the ffmpeg fallback (which already forces `-c:v libvpx-vp9`)
+  until (a) ships. `probe` cannot currently report alpha
+  presence. This closes the M1 caveat (transparent corpus was a
+  PNG sequence, never VP9-alpha).
+
+### Still pending (milestone exit criteria)
+
+- **Live bot acceptance**: post11 release + bot pin/deploy, then
+  `.sticker` on normal + view-once video on the production
+  session.
+- **4-core timing datapoint (oracle VPS, aarch64)**: 10 s
+  testsrc2, full-duration ladder at the 949,602 B budget —
+  **4.44 s wall** (945,816 B, ~5 attempts, ~340% CPU) vs a
+  single ffmpeg `libwebp_anim` encode at 3.12 s (978 KB, over
+  budget): ~3.4× per encode, meets the PLAN ≥3× target there.
+  Production bot-box timing still to be recorded at acceptance.
+
+### M4 hardening items
+
+- **Checksums**: generate per-asset checksums in the release
+  workflows and verify them in neonize `download.py`.
+- **License texts**: ship FFmpeg (LGPL) + libwebp license texts
+  with the static release assets (PLAN decision 2); no license
+  files accompany the 13 binaries today.
+- **Version sync**: `__WEBPRS_VERSION__` in neonize
+  `download.py` is manual; add a check against wwebp-rs releases.
+- **CI bench gate** (PLAN Testing): release workflows smoke-test
+  only; no wall-time regression gate.
+- **Concurrent ladder probes in the binary** (M2 candidate):
+  attempts are sequential; only neonize's ffmpeg fallback
+  parallelizes probes.
+- **Decode cache bound**: `PipeSource.cache` retains frames for
+  every (fps,size) tried — ~0.5 GiB worst-case full ladder.
+  Evict or stream (M1 future work).
+- **PIL EXIF fallback post-check** (M2 action remainder): when
+  the binary is unavailable (linux-s390x, download failure) the
+  client PIL re-encode EXIF path still has uncontrolled output
+  size; passthrough add-exif returns None there.
+- **Bot image cleanup** (optional, at deploy): neon_bot's
+  Dockerfile installs `webpmux`/`img2webp`, now unused by both
+  neonize and the bot.
+- Minor: single-mode `loop=0` here vs ffmpeg oracle `loop=1`
+  (M2 footnote; sticker paths always enforce); m3 integration's
+  missing-binary case is skipped whenever the package binary is
+  present (covered by neonize unit tests with a fake binary).

@@ -154,7 +154,11 @@ the binary and falls back to the ffmpeg path if unavailable.
   normal video and on a view-once (via the `.16` Android path) works
   end-to-end; timing on the 4-core production box recorded.
 - **M4 — Release engineering (exit: reproducible assets).** musl
-  static builds in CI, checksums, version sync with neonize releases.
+  static builds in CI (done: 13 assets in v0.1.0), checksums,
+  version sync with neonize releases. Backlog from the
+  2026-12-08 notes audit — including the VP9-alpha decode bug
+  found on the oracle VPS — is recorded in M3-NOTES.md
+  "M4 backlog".
 
 ## Performance targets
 
