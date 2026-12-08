@@ -46,8 +46,11 @@ typedef unsigned int UINT;
 #include <libavutil/hwcontext_d3d11va.h>
 #endif
 
-// ── D3D12VA (Windows only: gated on <d3d12.h>) ────────────────────────────
-#if __has_include(<libavutil/hwcontext_d3d12va.h>) && __has_include(<d3d12.h>)
+// ── D3D12VA (Windows only: gated on <d3d12.h> + <d3d12video.h>) ──────────
+// (vendored patch: also require <d3d12video.h>; older mingw-w64
+// ships d3d12.h without d3d12video.h, and the include below would
+// then fail bindgen with "file not found" despite the guards.)
+#if __has_include(<libavutil/hwcontext_d3d12va.h>) && __has_include(<d3d12.h>) && __has_include(<d3d12video.h>)
 #define __d3d12_h__
 #define __d3d12sdklayers_h__
 #define __d3d12video_h__
