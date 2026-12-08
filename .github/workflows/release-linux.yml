@@ -13,6 +13,10 @@ name: Release (Linux)
 # riscv64 cross on x86_64 with the cross-GCC libdir supplying
 # crtbegin/libgcc to clang+LLD). Exotic targets build with
 # +crt-static (their prebuilt std defaults dynamic).
+# libvpx (decoder-only) is cross-built per target by
+# scripts/build-libvpx.sh and linked into the vendored FFmpeg
+# via LIBVPX_PREFIX, so VP8/VP9 WebM alpha decodes natively
+# instead of erroring to the caller's ffmpeg fallback.
 
 permissions:
   contents: write
@@ -34,18 +38,21 @@ jobs:
           - asset: wwebp-rs-linux-amd64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
+            libvpx_target: x86_64-linux-gcc
           - asset: wwebp-rs-linux-arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
             musl_arch: aarch64
             cc_prefix: aarch64-linux-musl
             clang_triple: aarch64-linux-musl
+            libvpx_target: arm64-linux-gcc
           - asset: wwebp-rs-linux-386
             runner: ubuntu-latest
             target: i686-unknown-linux-musl
             musl_arch: i386
             cc_prefix: i686-linux-musl
             clang_triple: i686-linux-musl
+            libvpx_target: x86-linux-gcc
             cross_gcc: i686-linux-gnu
             apt_extra: gcc-i686-linux-gnu lld
           - asset: wwebp-rs-linux-riscv64
@@ -54,6 +61,7 @@ jobs:
             musl_arch: riscv64
             cc_prefix: riscv64-linux-musl
             clang_triple: riscv64-linux-musl
+            libvpx_target: generic-gnu
             cross_gcc: riscv64-linux-gnu
             apt_extra: gcc-riscv64-linux-gnu lld
 
@@ -83,9 +91,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-${{ matrix.target }}-v3-linux-${{ hashFiles('Cargo.lock', '.github/workflows/release-linux.yml') }}
+          key: vendored-${{ matrix.target }}-v4-linux-${{ hashFiles('Cargo.lock', '.github/workflows/release-linux.yml') }}
           restore-keys: |
-            vendored-${{ matrix.target }}-v3-linux-
+            vendored-${{ matrix.target }}-v4-linux-
 
       - name: Configure target environment
         run: |
@@ -98,6 +106,7 @@ jobs:
             echo "CC_${T_UP}=$L" >> "$GITHUB_ENV"
             echo "CC_${T_LO}=$L" >> "$GITHUB_ENV"
             echo "TARGET_CC=$L" >> "$GITHUB_ENV"
+            echo "TARGET_CXX=musl-g++" >> "$GITHUB_ENV"
             echo "TARGET_AR=ar" >> "$GITHUB_ENV"
             mkdir -p "$HOME/.local/bin"
             for tool in ar nm ranlib strip ld objdump objcopy g++; do
@@ -172,6 +181,23 @@ jobs:
           if [ -n "$LC" ]; then echo "LIBCLANG_PATH=$(dirname "$LC")" >> "$GITHUB_ENV"; fi
           true
 
+      - name: Cache libvpx tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/libvpx-1.16.0
+          key: libvpx-1.16.0
+
+      - name: Build libvpx (static, decoder-only)
+        env:
+          LIBVPX_TARGET: ${{ matrix.libvpx_target }}
+          LIBVPX_PREFIX: ${{ github.workspace }}/libvpx-out
+          CC: ${{ env.TARGET_CC }}
+          CXX: ${{ env.TARGET_CXX }}
+        run: |
+          sh scripts/build-libvpx.sh
+          echo "LIBVPX_PREFIX=$LIBVPX_PREFIX" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$LIBVPX_PREFIX/lib/pkgconfig" >> "$GITHUB_ENV"
+
       - name: Build (vendored, static)
         run: cargo build --release --locked --no-default-features --features libav,vendored --target ${{ matrix.target }}
 
@@ -194,6 +220,15 @@ jobs:
           $RUN "$BIN" probe --input /tmp/clip.mp4 | grep -q '"duration":3'
           $RUN "$BIN" encode --input /tmp/clip.mp4 --output /tmp/out.webp --enforce-full-duration
           $RUN "$BIN" info /tmp/out.webp | grep -q 'total_duration=3000ms'
+          # VP9 alpha regression: with libvpx compiled in, an
+          # alpha-carrying WebM must encode successfully (it
+          # would exit non-zero if alpha were dropped).
+          ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            -i testsrc2=size=640x360:rate=30:duration=3 \
+            -vf "format=yuva420p,geq=lum='p(X,Y)':cb='p(X,Y)':cr='p(X,Y)':a='if(lt(X,320),0,255)',format=yuva420p" \
+            -c:v libvpx-vp9 -lossless 1 -b:v 0 /tmp/alpha.webm
+          $RUN "$BIN" probe --input /tmp/alpha.webm | grep -q '"has_alpha":true'
+          $RUN "$BIN" encode --input /tmp/alpha.webm --output /tmp/alpha-out.webp --enforce-full-duration
           echo "smoke ok"
 
       - name: Stage asset
