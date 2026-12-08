@@ -39,6 +39,10 @@ jobs:
             ndk_abi: armeabi-v7a
             clang_triple: armv7a-linux-androideabi
             libvpx_target: armv7-android-gcc
+            # libvpx's armv7 asm passes -march=armv7-a, which
+            # clang's integrated assembler rejects; generic C
+            # decode is fine for this target.
+            libvpx_extra: --disable-optimizations
           - asset: wwebp-rs-android-386
             target: i686-linux-android
             ndk_abi: x86
@@ -104,6 +108,7 @@ jobs:
       - name: Build libvpx (static, decoder-only)
         env:
           LIBVPX_TARGET: ${{ matrix.libvpx_target }}
+          LIBVPX_EXTRA: ${{ matrix.libvpx_extra }}
           LIBVPX_PREFIX: ${{ github.workspace }}/libvpx-out
         run: |
           PRE="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
