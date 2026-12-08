@@ -394,6 +394,15 @@ fn build(sysroot: Option<&str>) -> io::Result<()> {
                     let prefix = compiler_name[0..suffix_pos].trim_end_matches("-wr"); // "wr-c++" compiler
 
                     configure.arg(format!("--cross-prefix={prefix}-"));
+
+                    // FFmpeg's RISC-V asm macros do not assemble with
+                    // clang's integrated assembler ("macro 'endfunc'
+                    // is already defined" / instantiation errors).
+                    // Force the GNU assembler from the cross prefix.
+                    // (vendored patch)
+                    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("riscv64") {
+                        configure.arg(format!("--as={prefix}-as"));
+                    }
                 }
             } else {
                 eprintln!(
@@ -1757,6 +1766,18 @@ fn main() {
         .derive_eq(true)
         .size_t_is_usize(true)
         .parse_callbacks(Box::new(Callbacks));
+
+    // Internal mingw typedef for long double: on 32-bit x86 its C
+    // size is 12 bytes while bindgen maps long double to f64 (8),
+    // which makes the generated layout assertion overflow
+    // (E0080). Its only uses are in already-blocklisted math
+    // functions. 64-bit targets are unaffected. (vendored patch)
+    if matches!(
+        env::var("CARGO_CFG_TARGET_ARCH").as_deref(),
+        Ok("x86") | Ok("arm")
+    ) {
+        builder = builder.blocklist_type("_LONGDOUBLE");
+    }
 
     if let Some(sysroot) = sysroot.as_deref() {
         builder = builder.clang_arg(format!("--sysroot={sysroot}"));

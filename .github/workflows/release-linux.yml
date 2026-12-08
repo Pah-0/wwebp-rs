@@ -142,7 +142,7 @@ jobs:
             printf '#!/bin/sh\nexec clang --target=%s --sysroot=%s -fuse-ld=lld %s -static "$@"\n' "${{ matrix.clang_triple }}" "$MUSL_SYSROOT" "$EXTRA" > "$TBIN/${{ matrix.cc_prefix }}-gcc"
             printf '#!/bin/sh\nexec clang++ --target=%s --sysroot=%s -fuse-ld=lld %s -static "$@"\n' "${{ matrix.clang_triple }}" "$MUSL_SYSROOT" "$EXTRA" > "$TBIN/${{ matrix.cc_prefix }}-g++"
             chmod +x "$TBIN/${{ matrix.cc_prefix }}-gcc" "$TBIN/${{ matrix.cc_prefix }}-g++"
-            for tool in ar nm ranlib strip objdump objcopy; do
+            for tool in ar nm ranlib strip objdump objcopy as; do
               ln -sf "$(command -v ${{ matrix.cross_gcc }}-$tool)" "$TBIN/${{ matrix.cc_prefix }}-$tool"
             done
             ln -sf "$(command -v ld.lld || command -v ld.lld-18 || command -v ld.lld-17)" "$TBIN/ld.lld"

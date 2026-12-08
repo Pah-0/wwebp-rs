@@ -31,13 +31,13 @@ jobs:
             family: windows-gnu
             mingw_prefix: x86_64-w64-mingw32
             clang_triple: x86_64-pc-windows-gnu
-            apt_extra: gcc-mingw-w64-x86-64
+            apt_extra: gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
           - asset: wwebp-rs-windows-386.exe
             target: i686-pc-windows-gnu
             family: windows-gnu
             mingw_prefix: i686-w64-mingw32
             clang_triple: i686-pc-windows-gnu
-            apt_extra: gcc-mingw-w64-i686
+            apt_extra: gcc-mingw-w64-i686 g++-mingw-w64-i686
           - asset: wwebp-rs-windows-arm64.exe
             target: aarch64-pc-windows-gnullvm
             family: windows-gnullvm
