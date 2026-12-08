@@ -13,9 +13,11 @@ path = "src/main.rs"
 # encoder, see CODEC-EVAL.md) and rayon (parallel chunk workers).
 [features]
 default = ["libav"]
-libav = ["dep:ffmpeg-next"]
+libav = ["dep:ffmpeg-next", "ffmpeg-next/codec", "ffmpeg-next/format", "ffmpeg-next/software-scaling"]
+# Release builds: vendored static FFmpeg (see .github/workflows/release.yml)
+vendored = ["libav", "ffmpeg-next/build", "ffmpeg-next/build-pic", "ffmpeg-next/static"]
 
 [dependencies]
 webpx = { version = "0.4", features = ["animation"] }
 rayon = "1"
-ffmpeg-next = { version = "9", optional = true }
+ffmpeg-next = { version = "9", optional = true, default-features = false }
