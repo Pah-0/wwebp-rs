@@ -1,6 +1,6 @@
 [package]
 name = "wwebp-rs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Parallel animated WebP encoding for WhatsApp stickers (see PLAN.md)"
 license = "Apache-2.0"

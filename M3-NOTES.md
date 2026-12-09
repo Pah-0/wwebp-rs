@@ -411,3 +411,27 @@ libav decode; tracked separately, not introduced by this fix.
 Also fixed in passing: the linux release workflow's license
 bundle upload now runs only on the amd64 job (intra-matrix
 same-name upload race failed the riscv64 job in v0.1.4).
+
+### v0.1.5 — ghosting fix (delta subrects vs vacating alpha)
+
+The residual above was misdiagnosed: it is encoder-side
+ghosting, not decode pairing. libwebp's animation encoder
+writes delta subrects with blending (ANMF flags 0x01); pixels
+that vacate (opaque -> transparent) outside the current
+subrect are never overwritten, so a moving transparent object
+leaves a stale trail (measured: band left edge stuck at x=137
+vs ground-truth 188 on the GIF corpus; oracle full-canvas
+frames 512x512 flags=0x00 have none — FFmpeg's palette frames
+differ everywhere, incidentally forcing full frames).
+
+Fix: chunks containing a vacating-alpha transition
+(`has_vacating_alpha`) encode as per-frame stills wrapped via
+`wrap_stills` (full-canvas DO_NOT_BLEND frames); opaque chunks
+keep the delta path. Validation: GIF corpus frame20 band edge
+137 -> 190 (GT 188), semi-pixels 0, size 124,862 B vs oracle
+123,616 B; opaque testsrc encode byte-size unchanged
+(393,788 B); VP9-alpha webm band edge likewise 190. Cost is
+confined to alpha-vacating chunks (~6-8% size there, per M0).
+Note: stills chunks always loop infinitely (wrap_stills ANIM
+loop=0), matching sticker use (--loop 0); library callers
+wanting a finite loop on vacating-alpha content get loop=0.

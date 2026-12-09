@@ -7,8 +7,8 @@ use rayon::prelude::*;
 use std::fmt;
 use std::ops::Range;
 
-use crate::sew::{distribute_durations, rewrite_durations, sew_segments, SewError};
-use webpx::{AnimationEncoder, Preset};
+use crate::sew::{distribute_durations, rewrite_durations, sew_segments, wrap_stills, SewError};
+use webpx::{AnimationEncoder, EncoderConfig, Preset, Unstoppable};
 
 #[derive(Debug)]
 pub enum EncodeError {
@@ -113,6 +113,46 @@ fn encode_chunk(frames: &[Vec<u8>], width: u32, height: u32, opts: &EncodeOption
     enc.finish(ts).map_err(|e| EncodeError::Webpx(e.to_string()))
 }
 
+/// Whether any pixel in the chunk goes from visible (a > 0) to
+/// fully transparent (a == 0) between consecutive frames — the
+/// transition libwebp's delta/blend encoding ghosts (see
+/// encode_frames). Early-exits on the first hit.
+fn has_vacating_alpha(frames: &[Vec<u8>]) -> bool {
+    frames
+        .windows(2)
+        .any(|w| {
+            w[0].chunks_exact(4)
+                .zip(w[1].chunks_exact(4))
+                .any(|(a, b)| a[3] > 0 && b[3] == 0)
+        })
+}
+
+/// Per-frame stills wrapped into one animation: every ANMF is a
+/// full-canvas overwrite frame, so vacated pixels cannot ghost.
+/// Used for chunks with vacating alpha (see encode_frames).
+fn encode_chunk_stills(
+    frames: &[Vec<u8>],
+    width: u32,
+    height: u32,
+    opts: &EncodeOptions,
+) -> Result<Vec<u8>> {
+    let config = EncoderConfig::new()
+        .quality(opts.quality)
+        .preset(Preset::Picture)
+        .method(4);
+    let mut stills = Vec::with_capacity(frames.len());
+    for frame in frames {
+        stills.push(
+            config
+                .encode_rgba(frame, width, height, Unstoppable)
+                .map_err(|e| EncodeError::Webpx(e.to_string()))?,
+        );
+    }
+    let durs = distribute_durations(frames.len(), opts.fps);
+    let refs: Vec<&[u8]> = stills.iter().map(|s| s.as_slice()).collect();
+    wrap_stills(&refs, &durs).map_err(EncodeError::Sew)
+}
+
 /// Encode RGBA frames (each `width*height*4` bytes) into one
 /// animated WebP. A single frame encodes to a still WebP.
 pub fn encode_frames(
@@ -144,7 +184,25 @@ pub fn encode_frames(
     let ranges = split_ranges(frames.len(), opts.workers);
     let segments: Vec<Vec<u8>> = ranges
         .par_iter()
-        .map(|r| encode_chunk(&frames[r.clone()], width, height, opts))
+        .map(|r| {
+            let chunk = &frames[r.clone()];
+            // libwebp's animation encoder writes delta subrects
+            // with blending; pixels that vacate (opaque ->
+            // transparent) outside the subrect keep the previous
+            // frame's content — visible ghost trails behind
+            // moving transparent objects. The old ffmpeg pipeline
+            // incidentally avoided this because its palette
+            // frames differ everywhere (full-canvas frames).
+            // Chunks with vacating alpha therefore encode as
+            // per-frame stills (full-canvas overwrite), at a
+            // ~6-8% size cost (M0 measurement); opaque chunks
+            // keep the delta path.
+            if has_vacating_alpha(chunk) {
+                encode_chunk_stills(chunk, width, height, opts)
+            } else {
+                encode_chunk(chunk, width, height, opts)
+            }
+        })
         .collect::<Result<Vec<_>>>()?;
     let refs: Vec<&[u8]> = segments.iter().map(|s| s.as_slice()).collect();
     let sewn = sew_segments(&refs)?;
@@ -270,6 +328,50 @@ mod tests {
             .map(|p| crate::riff::FrameHeader::parse(p).unwrap().duration_ms)
             .sum();
         assert_eq!(total, 400); // 6 frames @15fps, exact after redistribution
+    }
+
+    #[test]
+    fn vacating_alpha_detection() {
+        // Opaque -> transparent vacating is detected.
+        let a = solid(4, 1, [255, 0, 0, 255]);
+        let b = solid(4, 1, [0, 0, 0, 0]);
+        assert!(has_vacating_alpha(&[a.clone(), b.clone()]));
+        // Reverse (appearing) is not vacating.
+        assert!(!has_vacating_alpha(&[b.clone(), a.clone()]));
+        // Identical opaque frames: no alpha change.
+        assert!(!has_vacating_alpha(&[a.clone(), a]));
+        // Semi -> transparent counts as vacating.
+        let c = solid(4, 1, [9, 9, 9, 7]);
+        assert!(has_vacating_alpha(&[c, b]));
+    }
+
+    #[test]
+    fn vacating_alpha_chunk_uses_full_canvas_frames() {
+        // A band moving right vacates its left columns — the
+        // ghost-trail trigger. The chunk must encode as
+        // full-canvas overwrite frames, never delta subrects.
+        let (w, h) = (32u32, 16u32);
+        let mut frames = Vec::new();
+        for f in 0..6u32 {
+            let mut img = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in (f * 2)..(f * 2 + 8) {
+                    let i = ((y * w + x) * 4) as usize;
+                    img[i] = 200;
+                    img[i + 3] = 255;
+                }
+            }
+            frames.push(img);
+        }
+        assert!(has_vacating_alpha(&frames));
+        let opts = EncodeOptions { workers: 1, ..Default::default() };
+        let out = encode_frames(&frames, w, h, &opts).unwrap();
+        let parsed = WebP::parse(&out).unwrap();
+        assert!(parsed.is_animated());
+        for payload in parsed.anmf_payloads() {
+            let hdr = crate::riff::FrameHeader::parse(payload).unwrap();
+            assert_eq!((hdr.width, hdr.height), (w, h), "delta subrect in vacating chunk");
+        }
     }
 
     #[test]
