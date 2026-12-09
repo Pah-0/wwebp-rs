@@ -138,16 +138,21 @@ jobs:
           cp "target/${{ matrix.target }}/release/wwebp-rs" "${{ matrix.asset }}"
           strip "${{ matrix.asset }}" || true
           chmod +x "${{ matrix.asset }}"
-          ls -l "${{ matrix.asset }}"
+          if command -v sha256sum >/dev/null; then sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"; else shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"; fi
+          ls -l "${{ matrix.asset }}" "${{ matrix.asset }}.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sha256
 
       - name: Upload to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.asset }}
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sha256
           fail_on_unmatched_files: true

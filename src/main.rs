@@ -107,10 +107,24 @@ fn flag_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str())
 }
 
+/// Bound on the decoded-frame cache: the ladder revisits one
+/// (fps, size) rung during its quality search and never returns
+/// to earlier rungs, so a small recent-entries cache captures
+/// every hit while capping worst-case memory (an unbounded
+/// cache held ~0.5 GiB over a full ladder).
+const MAX_CACHE_ENTRIES: usize = 4;
+const MAX_CACHE_BYTES: usize = 512 * 1024 * 1024;
+
 struct PipeSource {
     input: String,
     decoder: decode::Decoder,
     cache: std::collections::HashMap<(u32, u32), decode::DecodedFrames>,
+    order: std::collections::VecDeque<(u32, u32)>,
+    cached_bytes: usize,
+}
+
+fn decoded_bytes(d: &decode::DecodedFrames) -> usize {
+    d.frames.len() * d.width as usize * d.height as usize * 4
 }
 
 impl PipeSource {
@@ -126,7 +140,21 @@ impl PipeSource {
                 self.input,
                 self.decoder.backend_name()
             );
+            self.cached_bytes += decoded_bytes(&decoded);
             self.cache.insert((fps, size), decoded);
+            self.order.push_back((fps, size));
+            // Evict least-recently-inserted entries until within
+            // bounds. The just-inserted entry is kept even if it
+            // alone exceeds the byte cap (callers need it now);
+            // it becomes evictable on the next insert.
+            while self.cache.len() > MAX_CACHE_ENTRIES
+                || (self.cached_bytes > MAX_CACHE_BYTES && self.cache.len() > 1)
+            {
+                let Some(oldest) = self.order.pop_front() else { break };
+                if let Some(evicted) = self.cache.remove(&oldest) {
+                    self.cached_bytes -= decoded_bytes(&evicted);
+                }
+            }
         }
         Ok(&self.cache[&(fps, size)])
     }
@@ -202,6 +230,8 @@ fn cmd_encode(args: &[String]) -> std::result::Result<(), String> {
         input: input.to_string(),
         decoder,
         cache: Default::default(),
+        order: Default::default(),
+        cached_bytes: 0,
     };
     let base_opts = EncodeOptions {
         fps,

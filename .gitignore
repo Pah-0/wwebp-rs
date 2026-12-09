@@ -4,3 +4,4 @@ spikes/*/target
 /m1-out
 /m2-out
 __pycache__/
+/wwebp-rs-LICENSES.txt
