@@ -42,7 +42,7 @@ jobs:
             # libvpx's armv7 asm passes -march=armv7-a, which
             # clang's integrated assembler rejects; generic C
             # decode is fine for this target.
-            libvpx_extra: --disable-optimizations
+            libvpx_extra: --disable-neon --disable-neon-asm
           - asset: wwebp-rs-android-386
             target: i686-linux-android
             ndk_abi: x86
