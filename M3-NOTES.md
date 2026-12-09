@@ -400,4 +400,14 @@ matching palette semantics. Unit test
 `decode::tests::binarize_alpha_threshold`; local dynamic-build
 encode of the alpha corpus: 0 semi-transparent pixels, size
 within 3% of the palette oracle. Vendored-build validation on
-the oracle VPS follows the release assets.
+the oracle VPS (linux-arm64 asset): semi-transparent pixels
+456 -> 0 on the GIF corpus, size 113,360 -> 97,512 B (oracle
+123,616 B). Residual, pre-existing in 0.1.3 and unchanged here:
+on synthetic moving-alpha corpora the alpha mask position
+drifts vs both the ffmpeg-palette oracle and ffmpeg-CLI ground
+truth (both our backends agree with each other; opaque-content
+MSE stays tiny). Suspected GIF-disposal / VP9-alpha pairing in
+libav decode; tracked separately, not introduced by this fix.
+Also fixed in passing: the linux release workflow's license
+bundle upload now runs only on the amd64 job (intra-matrix
+same-name upload race failed the riscv64 job in v0.1.4).

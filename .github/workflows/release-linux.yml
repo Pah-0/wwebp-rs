@@ -259,15 +259,16 @@ jobs:
             ${{ matrix.asset }}.sha256
           fail_on_unmatched_files: true
 
-      # License bundle rides along once per release (this
-      # workflow only, to avoid same-name upload races between
-      # the four per-OS workflows).
+      # License bundle rides along once per release: this
+      # workflow only, and the amd64 job only (every matrix job
+      # uploading the same asset races; observed v0.1.4 riscv64
+      # update-a-release-asset 404).
       - name: Generate license bundle
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && matrix.target == 'x86_64-unknown-linux-musl'
         run: sh scripts/make-license-bundle.sh wwebp-rs-LICENSES.txt
 
       - name: Upload license bundle to release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && matrix.target == 'x86_64-unknown-linux-musl'
         uses: softprops/action-gh-release@v2
         with:
           files: wwebp-rs-LICENSES.txt
