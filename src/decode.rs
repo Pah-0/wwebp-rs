@@ -140,7 +140,7 @@ impl Decoder {
     }
 
     pub fn frames(&mut self, fps: u32, content_size: u32) -> Result<DecodedFrames> {
-        match self.resolved {
+        let mut decoded = match self.resolved {
             Resolved::Pipe => decode_via_ffmpeg_pipe(
                 &self.input,
                 fps,
@@ -158,7 +158,9 @@ impl Decoder {
                     unreachable!("resolved Libav only with feature")
                 }
             }
-        }
+        }?;
+        binarize_alpha(&mut decoded.frames);
+        Ok(decoded)
     }
 
     pub fn backend_name(&self) -> &'static str {
@@ -753,6 +755,26 @@ fn convert_frame(
     Ok(out)
 }
 
+/// Binarize alpha to {0, 255} (transparent pixels become
+/// (0, 0, 0, 0)), matching neonize's ffmpeg palette pipeline
+/// (`palettegen=reserve_transparent` + `paletteuse`), which
+/// quantizes alpha to a hard edge. Without this, scaled
+/// semi-transparent edge pixels carry blended RGB into the
+/// lossy libwebp encode and bleed dark halos around
+/// transparent shapes on light backgrounds (visible on
+/// transparent GIF/WebM stickers). Opaque pixels are untouched.
+fn binarize_alpha(frames: &mut [Vec<u8>]) {
+    for frame in frames.iter_mut() {
+        for px in frame.chunks_exact_mut(4) {
+            if px[3] < 128 {
+                px.copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                px[3] = 255;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -764,6 +786,26 @@ mod tests {
         assert_eq!(content_dims(100, 33, 512), (512, 169)); // 168.96 -> 169
         assert_eq!(content_dims(512, 512, 512), (512, 512));
         assert_eq!(content_dims(640, 360, 448), (448, 252));
+    }
+
+    #[test]
+    fn binarize_alpha_threshold() {
+        let mut frames = vec![vec![
+            10, 20, 30, 0, // fully transparent -> cleared
+            10, 20, 30, 127, // below threshold -> cleared
+            10, 20, 30, 128, // at threshold -> opaque, RGB kept
+            10, 20, 30, 255, // opaque -> unchanged
+        ]];
+        binarize_alpha(&mut frames);
+        assert_eq!(
+            frames[0],
+            vec![
+                0, 0, 0, 0,
+                0, 0, 0, 0,
+                10, 20, 30, 255,
+                10, 20, 30, 255,
+            ]
+        );
     }
 
     #[test]

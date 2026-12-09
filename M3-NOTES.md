@@ -379,3 +379,25 @@ would otherwise skip the libvpx reconfigure).
 - m3 integration: missing-binary case no longer skips when a
   package binary exists; it forces ensure to tried-and-None
   in-process (deterministic, no network).
+
+### v0.1.4 — alpha binarization (transparent-edge artifacts)
+
+Regression reported after the gate widening: transparent GIF
+stickers showed edge artifacts, identically for `.sticker` and
+`.sticker -f`. Root cause: neonize's old ffmpeg pipeline always
+ran the palettegen/paletteuse filter chain, which quantizes
+alpha to a hard 0/255 edge. Our decode kept scaled
+semi-transparent edge pixels, whose blended RGB bleeds into
+the lossy encode — measured on the oracle-VPS alpha corpus
+(frame 20, transparent band): wwebp-rs white-composite MSE
+1838 vs oracle 0, with 205 semi-transparent pixels in the band
+where the palette oracle has none. (M1's PSNR metric compared
+only GT-opaque pixels, so this was invisible to parity tests.)
+
+Fix: `Decoder::frames()` now binarizes alpha for both backends
+(a < 128 → (0,0,0,0), else a = 255; opaque content untouched),
+matching palette semantics. Unit test
+`decode::tests::binarize_alpha_threshold`; local dynamic-build
+encode of the alpha corpus: 0 semi-transparent pixels, size
+within 3% of the palette oracle. Vendored-build validation on
+the oracle VPS follows the release assets.
