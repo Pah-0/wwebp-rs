@@ -175,20 +175,21 @@ def main():
     check("async: exif_embedded", embedded is True)
     check("async: exif round-trip", webpmux_get_exif(out) == EXIF)
 
-    # 6. missing binary -> download attempt fails -> ffmpeg fallback
-    pkg_files = list(PKG.glob("wwebp-rs-*"))
-    if pkg_files:
-        print(f"SKIP missing-binary case (package binary present: {pkg_files})")
-    else:
+    # 6. missing binary -> ffmpeg fallback. Simulated by marking
+    #    ensure_webp_rs as already-tried with no result: works
+    #    regardless of any downloaded package binary and never
+    #    touches the network.
+    dl._wwebp_rs_cache = None
+    dl._wwebp_rs_tried = True
+    try:
+        clear_shim()
+        out = ff.FFmpeg(str(short4)).cv_to_webp(
+            animated_gif=True, enforce_not_broken=True)
+        check("missing binary: fallback valid webp", out[:4] == b"RIFF", f"{len(out)} bytes")
+        check("missing binary: shim NOT called", shim_calls() == "")
+    finally:
+        os.environ["NEONIZE_WWEBP_RS_PATH"] = str(SHIM)
         reset_ensure(dl)
-        os.environ.pop("NEONIZE_WWEBP_RS_PATH", None)
-        try:
-            out = ff.FFmpeg(str(short4)).cv_to_webp(
-                animated_gif=True, enforce_not_broken=True)
-            check("missing binary: fallback valid webp", out[:4] == b"RIFF", f"{len(out)} bytes")
-        finally:
-            os.environ["NEONIZE_WWEBP_RS_PATH"] = str(SHIM)
-            reset_ensure(dl)
 
     # 7. ffprobe avoidance: wwebp-rs probe instead of extract_info
     import shutil as _shutil

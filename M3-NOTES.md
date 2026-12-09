@@ -332,3 +332,50 @@ libvpx's `-march=armv7-a` asm flags); libvpx configure needs
 `LD=$CC` or its link test uses the host gcc. Cargo cache
 bumped to v4 in the release workflows (stale FFmpeg archives
 would otherwise skip the libvpx reconfigure).
+
+### M4 backlog completed (v0.1.3)
+
+- Checksums: per-asset `.sha256` sidecars in every release
+  workflow; neonize `download.py` verifies the download
+  against the sidecar (mismatch deletes + raises → ffmpeg
+  fallback). Missing sidecar (pre-0.1.3 releases) accepted for
+  compatibility; mismatch is always fatal.
+- License texts: `licenses/` (LGPL-2.1, libwebp, libvpx)
+  assembled by `scripts/make-license-bundle.sh` into the
+  `wwebp-rs-LICENSES.txt` release asset (uploaded by the
+  linux workflow only, avoiding same-name upload races).
+- Version sync: `neonize/tools/check_webp_rs_version.py`
+  compares `__WEBPRS_VERSION__` against the latest wwebp-rs
+  release (exit 1 on drift/missing pin, `--allow-stale` to
+  warn only).
+- CI bench gate: linux/macOS smoke times the fixed encode
+  and fails at >=60s wall (loose on purpose: catches
+  catastrophic regressions without runner-variance flakes).
+- Concurrent ladder probes: evaluated, intentionally not
+  done. Each attempt already saturates all cores (rayon
+  segment workers; ~340% CPU measured on 4 cores) and the
+  quality binary search is inherently sequential; concurrent
+  attempts would oversubscribe cores for no wall-time gain.
+  Decode results are shared across attempts via the frame
+  cache, which is where the redundant work was.
+- Decode cache bound: PipeSource cache capped at 4 entries /
+  512 MiB, oldest-first eviction. The ladder revisits one
+  (fps,size) rung during its quality search and never returns
+  to earlier rungs, so the bound keeps every hit.
+- PIL EXIF fallback post-check (neonize sticker.py): PIL
+  re-encode now tries qualities 80→20 and then truncates
+  frames until the output fits the 950,000 B final limit;
+  raises ConvertStickerError if even one low-quality frame
+  does not fit.
+- Bot image cleanup: neon_bot Dockerfile no longer installs
+  libwebp's img2webp/webpmux (unused since the set-exif
+  refactor); left uncommitted in neon_bot for the bot owner.
+- Loop minor, resolved: WebP ANIM loop_count=0 means infinite.
+  Bare ffmpeg CLI defaults to loop=1 (verified); neonize's
+  ffmpeg sticker path passes `-loop 0` explicitly and its
+  wwebp-rs path relied on our CLI default 0, so production
+  parity already held. neonize now passes `--loop 0`
+  explicitly; our CLI default stays 0 (correct for stickers).
+- m3 integration: missing-binary case no longer skips when a
+  package binary exists; it forces ensure to tried-and-None
+  in-process (deterministic, no network).

@@ -60,10 +60,10 @@ cargo test
   (verified against neonize's own `cv_to_webp`).
 - M3 neonize integration: done in the neonize repo (binary asset
   download + dispatch with ffmpeg fallback); release assets
-  published (v0.1.0, see below). Live bot acceptance and
-  production-box timing still pending — see the M4 backlog in
-  `M3-NOTES.md` (including the VP9-alpha decode bug found
-  2026-12-08).
+  published (v0.1.0+, see below). Live bot acceptance and
+  production-box timing still pending — see `M3-NOTES.md`
+  (VP9-alpha bug fixed in v0.1.1, vendored libvpx in v0.1.2,
+  M4 hardening backlog completed in v0.1.3).
 - M4: reproducible release builds via GitHub Actions
   (per-OS workflows `release-linux.yml`, `release-macos.yml`,
   `release-windows.yml`, `release-android.yml`; vendored
