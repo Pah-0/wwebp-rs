@@ -60,14 +60,18 @@ cargo test
   (verified against neonize's own `cv_to_webp`).
 - M3 neonize integration: done in the neonize repo (binary asset
   download + dispatch with ffmpeg fallback); release assets
-  published (v0.1.0+, see below). Live bot acceptance and
-  production-box timing still pending — see `M3-NOTES.md`
+  published (v0.1.5, see below). Live bot acceptance done
+  2026-12-09 on the production neon_bot (normal and transparent
+  GIF stickers via both `.sticker` modes; timing recorded on the
+  oracle VPS and in prod smoke tests) — see `M3-NOTES.md`
   (VP9-alpha bug fixed in v0.1.1, vendored libvpx in v0.1.2,
-  M4 hardening backlog completed in v0.1.3).
+  M4 hardening backlog completed in v0.1.3, alpha-ghosting
+  fix in v0.1.5).
 - M4: reproducible release builds via GitHub Actions
   (per-OS workflows `release-linux.yml`, `release-macos.yml`,
   `release-windows.yml`, `release-android.yml`; vendored
-  FFmpeg/libwebp). v0.1.0 ships 13 assets
+  FFmpeg/libwebp). v0.1.5 ships 13 assets (each with a
+  `.sha256` sidecar, plus `wwebp-rs-LICENSES.txt`)
   `wwebp-rs-{os}-{arch}`: linux {amd64,arm64,386,riscv64},
   darwin {amd64,arm64}, windows {amd64,386,arm64}.exe,
   android {arm64,amd64,arm,386}. Static musl on Linux (sysroots
