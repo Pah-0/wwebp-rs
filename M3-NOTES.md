@@ -314,3 +314,21 @@ forces libvpx) then handles it correctly. `probe` JSON gained
 `has_alpha`. Verified: local libav+pipe encodes keep a
 0.0-alpha band (was 255.0); vendored linux-arm64 binary
 rejects alpha WebM and encodes opaque WebM normally.
+
+### Vendored libvpx shipped (v0.1.2)
+
+Release binaries now cross-build static libvpx 1.16.0
+(decoder-only: encoders pull C++ RTC that libc-less sysroots
+cannot build, and this binary never encodes VP8/VP9) via
+`scripts/build-libvpx.sh` per target, linked into the
+vendored FFmpeg through `LIBVPX_PREFIX` in our patched
+ffmpeg-sys-next build.rs (`--disable-encoders` alongside).
+VP8/VP9 WebM alpha therefore decodes natively in the release
+binaries; the v0.1.1 refuse-and-fallback guard remains for
+builds without libvpx. Per-target notes: riscv64 uses libvpx
+`generic-gnu` (no riscv target upstream); armeabi-v7a builds
+generic C (`--disable-neon{,-asm}` — clang IAS rejects
+libvpx's `-march=armv7-a` asm flags); libvpx configure needs
+`LD=$CC` or its link test uses the host gcc. Cargo cache
+bumped to v4 in the release workflows (stale FFmpeg archives
+would otherwise skip the libvpx reconfigure).
